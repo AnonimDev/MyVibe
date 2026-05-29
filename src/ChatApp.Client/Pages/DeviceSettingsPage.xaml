@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ChatApp.Client.Pages.DeviceSettingsPage"
+             BackgroundColor="{StaticResource PageBackground}"
+             NavigationPage.HasNavigationBar="False"
+             Title="Настройки устройств">
+    <Grid VerticalOptions="Center" Padding="40">
+        <Frame BackgroundColor="{StaticResource CardBackground}"
+               CornerRadius="16" Padding="30" BorderColor="Transparent"
+               HasShadow="False" MaximumWidthRequest="500">
+            <VerticalStackLayout Spacing="20">
+                <Label Text="Настройки устройств" FontSize="22" FontAttributes="Bold"
+                       TextColor="{StaticResource AccentColor}" HorizontalOptions="Center" />
+
+                <!-- Microphone -->
+                <VerticalStackLayout Spacing="6">
+                    <Label Text="Микрофон" FontSize="13" TextColor="{StaticResource TextSecondary}" />
+                    <Picker x:Name="MicPicker" Title="Выберите микрофон"
+                            TextColor="{StaticResource TextPrimary}"
+                            TitleColor="{StaticResource TextSecondary}"
+                            BackgroundColor="{StaticResource InputBackground}" />
+                </VerticalStackLayout>
+
+                <!-- Speaker -->
+                <VerticalStackLayout Spacing="6">
+                    <Label Text="Динамик" FontSize="13" TextColor="{StaticResource TextSecondary}" />
+                    <Picker x:Name="SpeakerPicker" Title="Выберите динамик"
+                            TextColor="{StaticResource TextPrimary}"
+                            TitleColor="{StaticResource TextSecondary}"
+                            BackgroundColor="{StaticResource InputBackground}" />
+                </VerticalStackLayout>
+
+                <!-- Camera -->
+                <VerticalStackLayout Spacing="6">
+                    <Label Text="Камера" FontSize="13" TextColor="{StaticResource TextSecondary}" />
+                    <Picker x:Name="CameraPicker" Title="Выберите камеру"
+                            TextColor="{StaticResource TextPrimary}"
+                            TitleColor="{StaticResource TextSecondary}"
+                            BackgroundColor="{StaticResource InputBackground}" />
+                </VerticalStackLayout>
+
+                <!-- Buttons -->
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="12" Margin="0,10,0,0">
+                    <Button Grid.Column="0" Text="Отмена"
+                            BackgroundColor="{StaticResource InputBackground}"
+                            TextColor="{StaticResource TextPrimary}"
+                            CornerRadius="12"
+                            Clicked="OnCancelClicked" />
+                    <Button Grid.Column="1" Text="Сохранить"
+                            Style="{StaticResource AccentButton}"
+                            Clicked="OnSaveClicked" />
+                </Grid>
+            </VerticalStackLayout>
+        </Frame>
+    </Grid>
+</ContentPage>

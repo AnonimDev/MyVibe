@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(dotnet build *)",
+      "Bash(dotnet add *)",
+      "Bash(cat)",
+      "Bash(python /tmp/gen_ico.py \"C:/Chat_by_claude/src/ChatApp.Client/Resources/AppIcon/vibe.ico\")",
+      "Bash(py --version)",
+      "Bash(py *)",
+      "Bash(dotnet publish *)",
+      "Bash(./Vibe.exe)",
+      "Bash(kill %1)",
+      "Bash(tasklist)",
+      "Bash(taskkill //F //IM Vibe.exe)",
+      "Bash(C:/Chat_by_claude/publish/client/Vibe.exe)",
+      "Bash(rm -f C:/Chat_by_claude/src/Vibe.Launcher/app.zip)",
+      "Bash(powershell -Command \"Compress-Archive -Path './*' -DestinationPath 'C:/Chat_by_claude/src/Vibe.Launcher/app.zip' -Force\")",
+      "Bash(C:/Chat_by_claude/publish/final/Vibe.exe)",
+      "Bash(echo \"exit: $?\")",
+      "Bash(dotnet run *)",
+      "Bash(rm -rf C:/Chat_by_claude/publish/final)",
+      "WebSearch",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:www.nuget.org)",
+      "Bash(taskkill //F //IM ChatApp.Server.exe)",
+      "Bash(taskkill //F //IM dotnet.exe)",
+      "Bash(powershell *)",
+      "Bash(python /tmp/gen_dialtone.py)",
+      "Bash(where python *)",
+      "Bash(python3 -c ' *)",
+      "Bash(dotnet script *)",
+      "Bash(dotnet tool *)",
+      "Bash(node -e ' *)",
+      "Bash(bash build-single.sh)",
+      "Bash(grep -r \"Editor\" src/ChatApp.Client/Platforms/Windows/)",
+      "Bash(ls src/ChatApp.Client/Platforms/Windows/)",
+      "Bash(dotnet list *)",
+      "Bash(curl -L -o ffmpeg71.zip \"https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-full_build-shared.zip\")",
+      "Bash(curl *)",
+      "Bash(git -C C:/Chat_by_claude log --oneline -5)"
+    ]
+  }
+}

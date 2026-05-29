@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ChatApp.Client.Pages.LoginPage"
+             BackgroundColor="{StaticResource PageBackground}"
+             NavigationPage.HasNavigationBar="False">
+    <Grid VerticalOptions="Center" HorizontalOptions="Center" Padding="40"
+          WidthRequest="400">
+        <Frame BackgroundColor="{StaticResource CardBackground}"
+               CornerRadius="8" Padding="32" BorderColor="Transparent"
+               HasShadow="False">
+            <VerticalStackLayout Spacing="20">
+                <Label Text="MyVibe" FontSize="28" FontAttributes="Bold"
+                       TextColor="{StaticResource AccentColor}"
+                       HorizontalOptions="Center" />
+                <Label Text="Войдите, чтобы продолжить" FontSize="14"
+                       TextColor="{StaticResource TextSecondary}"
+                       HorizontalOptions="Center" />
+
+                <Entry x:Name="UsernameEntry" Placeholder="Имя пользователя"
+                       ReturnType="Next"
+                       Style="{StaticResource RoundedEntry}" />
+
+                <Entry x:Name="PasswordEntry" Placeholder="Пароль"
+                       IsPassword="True"
+                       ReturnType="Go"
+                       Completed="OnLoginClicked"
+                       Style="{StaticResource RoundedEntry}" />
+
+                <HorizontalStackLayout Spacing="8" HorizontalOptions="Center">
+                    <CheckBox x:Name="RememberCheck" Color="{StaticResource AccentColor}" />
+                    <Label Text="Запомнить пароль" VerticalOptions="Center"
+                           TextColor="{StaticResource TextSecondary}" FontSize="13" />
+                </HorizontalStackLayout>
+
+                <Label x:Name="ErrorLabel" TextColor="#FF6B6B"
+                       FontSize="12" IsVisible="False"
+                       HorizontalOptions="Center" />
+
+                <Button Text="Войти" Style="{StaticResource AccentButton}"
+                        Clicked="OnLoginClicked" />
+
+                <Button Text="Нет аккаунта? Зарегистрироваться"
+                        Style="{StaticResource LinkButton}"
+                        Clicked="OnRegisterTapped" />
+            </VerticalStackLayout>
+        </Frame>
+    </Grid>
+</ContentPage>

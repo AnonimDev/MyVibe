@@ -1,0 +1,318 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ChatApp.Client.MainPage"
+             x:Name="ThisPage"
+             BackgroundColor="{StaticResource ChatArea}"
+             NavigationPage.HasNavigationBar="False">
+    <Grid ColumnDefinitions="72,240,*,240">
+
+        <!-- Server list (leftmost bar) -->
+        <Grid Grid.Column="0" BackgroundColor="{StaticResource ServerList}" Padding="0,12">
+            <ScrollView>
+                <VerticalStackLayout x:Name="ServerListPanel" Spacing="8" Padding="0">
+                    <!-- DM button -->
+                    <Grid HeightRequest="48" ColumnDefinitions="4,*">
+                        <BoxView x:Name="DmIndicator" Grid.Column="0" WidthRequest="4"
+                                 HeightRequest="40" CornerRadius="0,2,0,2"
+                                 Color="{StaticResource TextPrimary}" HorizontalOptions="Start"
+                                 VerticalOptions="Center" />
+                        <Frame x:Name="DmIcon" Grid.Column="1" WidthRequest="48" HeightRequest="48"
+                               CornerRadius="16" Padding="0" HasShadow="False"
+                               BorderColor="Transparent"
+                               BackgroundColor="{StaticResource AccentColor}"
+                               HorizontalOptions="Center">
+                            <Label Text="DM" FontSize="14" FontAttributes="Bold" TextColor="White"
+                                   HorizontalOptions="Center" VerticalOptions="Center" />
+                            <Frame.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnDmClicked" />
+                            </Frame.GestureRecognizers>
+                        </Frame>
+                    </Grid>
+
+                    <BoxView WidthRequest="32" HeightRequest="2" Color="{StaticResource Separator}"
+                             HorizontalOptions="Center" />
+
+                    <!-- Server icons populated dynamically -->
+                    <!-- Add server button -->
+                    <Grid HeightRequest="48" ColumnDefinitions="4,*">
+                        <Frame Grid.Column="1" WidthRequest="48" HeightRequest="48" CornerRadius="24"
+                               Padding="0" HasShadow="False" BorderColor="Transparent"
+                               BackgroundColor="{StaticResource ChatArea}"
+                               HorizontalOptions="Center">
+                            <Label Text="+" FontSize="24" TextColor="{StaticResource OnlineGreen}"
+                                   HorizontalOptions="Center" VerticalOptions="Center" />
+                            <Frame.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnAddServerClicked" />
+                            </Frame.GestureRecognizers>
+                        </Frame>
+                    </Grid>
+                </VerticalStackLayout>
+            </ScrollView>
+        </Grid>
+
+        <!-- Channel list + members -->
+        <Grid Grid.Column="1" BackgroundColor="{StaticResource ChannelList}"
+              RowDefinitions="Auto,Auto,*,Auto">
+
+            <!-- Server banner (clickable for settings) -->
+            <Grid Grid.Row="0" Padding="0" HeightRequest="48"
+                  BackgroundColor="{StaticResource ServerList}">
+                <Grid Padding="16,0" ColumnDefinitions="*,Auto">
+                    <Label x:Name="ServerNameLabel" Text="Личные сообщения"
+                           FontSize="15" FontAttributes="Bold"
+                           TextColor="{StaticResource TextPrimary}"
+                           VerticalOptions="Center" />
+                    <Label x:Name="ServerSettingsIcon" Grid.Column="1" Text="▼"
+                           FontSize="12" TextColor="{StaticResource TextSecondary}"
+                           VerticalOptions="Center" IsVisible="False" />
+                </Grid>
+                <Grid.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnServerBannerClicked" />
+                </Grid.GestureRecognizers>
+                <BoxView HeightRequest="1" Color="{StaticResource Separator}"
+                         VerticalOptions="End" />
+            </Grid>
+
+            <!-- Server settings dropdown -->
+            <VerticalStackLayout x:Name="ServerSettingsPanel" Grid.Row="1"
+                                 IsVisible="False" BackgroundColor="#1A1B1E"
+                                 Padding="8,6" Spacing="2">
+            </VerticalStackLayout>
+
+            <!-- Channel/DM list -->
+            <ScrollView Grid.Row="2">
+                <VerticalStackLayout x:Name="ChannelListPanel" Spacing="2" Padding="8,8">
+                </VerticalStackLayout>
+            </ScrollView>
+
+            <!-- User panel (bottom) -->
+            <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4" Padding="8"
+                  BackgroundColor="{StaticResource ServerList}" HeightRequest="52">
+                <Grid WidthRequest="32" HeightRequest="32">
+                    <Frame WidthRequest="32" HeightRequest="32" CornerRadius="16"
+                           Padding="0" BackgroundColor="{StaticResource AccentColor}"
+                           BorderColor="Transparent" HasShadow="False">
+                        <Label x:Name="UserAvatarLabel" FontSize="12" FontAttributes="Bold"
+                               TextColor="White" HorizontalOptions="Center" VerticalOptions="Center" />
+                    </Frame>
+                    <Frame WidthRequest="12" HeightRequest="12" CornerRadius="6"
+                           Padding="0" BackgroundColor="{StaticResource OnlineGreen}"
+                           BorderColor="{StaticResource ServerList}" HasShadow="False"
+                           HorizontalOptions="End" VerticalOptions="End" />
+                </Grid>
+                <VerticalStackLayout Grid.Column="1" VerticalOptions="Center" Margin="8,0,0,0">
+                    <Label x:Name="UserLabel" FontSize="13" FontAttributes="Bold"
+                           TextColor="{StaticResource TextPrimary}" />
+                    <Label x:Name="UserStatusLabel" Text="В сети" FontSize="11"
+                           TextColor="{StaticResource TextSecondary}" />
+                </VerticalStackLayout>
+                <Button Grid.Column="2" x:Name="MuteBtn" Text="🎤" FontSize="14"
+                        BackgroundColor="Transparent" TextColor="{StaticResource TextSecondary}"
+                        WidthRequest="32" HeightRequest="32" Padding="0" CornerRadius="4"
+                        Clicked="OnMuteToggleClicked" />
+                <Button Grid.Column="3" x:Name="DeafenBtn" Text="🎧" FontSize="14"
+                        BackgroundColor="Transparent" TextColor="{StaticResource TextSecondary}"
+                        WidthRequest="32" HeightRequest="32" Padding="0" CornerRadius="4"
+                        Clicked="OnDeafenToggleClicked" />
+                <Label Grid.Column="4" Text="⚙" FontSize="18"
+                       TextColor="{StaticResource TextSecondary}" VerticalOptions="Center"
+                       Padding="6,0">
+                    <Label.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnProfileClicked" />
+                    </Label.GestureRecognizers>
+                </Label>
+            </Grid>
+        </Grid>
+
+        <!-- Chat area -->
+        <Grid Grid.Column="2" RowDefinitions="Auto,*,Auto">
+
+            <!-- Chat header -->
+            <Grid Grid.Row="0" Padding="16,12" BackgroundColor="{StaticResource ChatArea}"
+                  ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8" HeightRequest="48">
+                <Label x:Name="ChatTitle" Text="Выберите канал" FontSize="16"
+                       FontAttributes="Bold" TextColor="{StaticResource TextPrimary}"
+                       VerticalOptions="Center" />
+                <Button x:Name="PinnedBtn" Grid.Column="2" Text="📌"
+                        BackgroundColor="Transparent" TextColor="{StaticResource TextSecondary}"
+                        FontSize="16" IsVisible="False" Clicked="OnShowPinnedClicked"
+                        WidthRequest="36" HeightRequest="36" Padding="0" />
+                <Button x:Name="SearchBtn" Grid.Column="3" Text="🔍"
+                        BackgroundColor="Transparent" TextColor="{StaticResource TextSecondary}"
+                        FontSize="16" IsVisible="False" Clicked="OnSearchClicked"
+                        WidthRequest="36" HeightRequest="36" Padding="0" />
+                <Button x:Name="CallBtn" Grid.Column="4" Text="📞"
+                        BackgroundColor="Transparent" TextColor="{StaticResource TextSecondary}"
+                        FontSize="20" IsVisible="False" Clicked="OnCallClicked"
+                        WidthRequest="36" HeightRequest="36" Padding="0" />
+            </Grid>
+
+            <BoxView Grid.Row="0" HeightRequest="1" Color="#1F2125"
+                     VerticalOptions="End" />
+
+            <!-- Welcome / empty state -->
+            <Grid x:Name="WelcomePanel" Grid.Row="1" IsVisible="True"
+                  VerticalOptions="Center" HorizontalOptions="Center">
+                <VerticalStackLayout Spacing="16" HorizontalOptions="Center">
+                    <Label Text="👋" FontSize="64" HorizontalOptions="Center" />
+                    <Label Text="Добро пожаловать в MyVibe!" FontSize="22"
+                           FontAttributes="Bold" TextColor="{StaticResource TextPrimary}"
+                           HorizontalOptions="Center" />
+                    <Label Text="Выберите канал слева, чтобы начать общение" FontSize="14"
+                           TextColor="{StaticResource TextSecondary}"
+                           HorizontalOptions="Center" />
+                </VerticalStackLayout>
+            </Grid>
+
+            <!-- Messages -->
+            <CollectionView x:Name="MessagesView" Grid.Row="1" Margin="16,8">
+                <CollectionView.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Padding="4,6" ColumnDefinitions="40,*" ColumnSpacing="12"
+                              BackgroundColor="{Binding BackgroundColor}">
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer NumberOfTapsRequired="2"
+                                    Tapped="OnMessageGridDoubleTapped" />
+                            </Grid.GestureRecognizers>
+                            <FlyoutBase.ContextFlyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutItem Text="↩️ Ответить" Clicked="OnReplyClicked" />
+                                    <MenuFlyoutItem Text="👍 Реакция" Clicked="OnReactClicked" />
+                                    <MenuFlyoutItem Text="✏️ Редактировать" Clicked="OnEditClicked" />
+                                    <MenuFlyoutItem Text="📌 Закрепить" Clicked="OnPinClicked" />
+                                    <MenuFlyoutItem Text="📋 Копировать" Clicked="OnCopyClicked" />
+                                    <MenuFlyoutItem Text="🗑 Удалить" Clicked="OnDeleteMessageClicked" />
+                                </MenuFlyout>
+                            </FlyoutBase.ContextFlyout>
+                            <Frame WidthRequest="36" HeightRequest="36" CornerRadius="18"
+                                   Padding="0" BackgroundColor="{StaticResource AccentColor}"
+                                   BorderColor="Transparent" HasShadow="False"
+                                   VerticalOptions="Start">
+                                <Label Text="{Binding Initials}" FontSize="12"
+                                       FontAttributes="Bold" TextColor="White"
+                                       HorizontalOptions="Center" VerticalOptions="Center" />
+                            </Frame>
+                            <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                <!-- Reply reference -->
+                                <Label Text="{Binding ReplyText}" FontSize="11"
+                                       TextColor="{StaticResource TextMuted}"
+                                       IsVisible="{Binding HasReply}"
+                                       LineBreakMode="TailTruncation" Margin="0,0,0,2" />
+                                <HorizontalStackLayout Spacing="8">
+                                    <Label Text="📌" FontSize="11" IsVisible="{Binding IsPinned}" VerticalOptions="Center" />
+                                    <Label Text="{Binding Username}" FontSize="14"
+                                           FontAttributes="Bold" TextColor="{StaticResource TextPrimary}" />
+                                    <Label Text="{Binding Time}" FontSize="11"
+                                           TextColor="{StaticResource TextMuted}"
+                                           VerticalOptions="Center" />
+                                    <Label Text="(изменено)" FontSize="10"
+                                           TextColor="{StaticResource TextMuted}"
+                                           IsVisible="{Binding IsEdited}"
+                                           VerticalOptions="Center" />
+                                </HorizontalStackLayout>
+                                <Label Text="{Binding Text}" FontSize="14"
+                                       TextColor="{StaticResource TextPrimary}"
+                                       LineBreakMode="WordWrap"
+                                       IsVisible="{Binding HasText}">
+                                    <Label.GestureRecognizers>
+                                        <TapGestureRecognizer NumberOfTapsRequired="2"
+                                            Tapped="OnMessageDoubleTapped" />
+                                    </Label.GestureRecognizers>
+                                </Label>
+                                <!-- Attached image -->
+                                <Image Source="{Binding ImageUrl}" IsVisible="{Binding IsImage}"
+                                       WidthRequest="{Binding MediaWidth}"
+                                       HeightRequest="{Binding MediaHeight}"
+                                       MaximumWidthRequest="600" MaximumHeightRequest="500"
+                                       Aspect="AspectFit" HorizontalOptions="Start" />
+                                <!-- Attached file (link) -->
+                                <Frame IsVisible="{Binding IsFile}"
+                                       BackgroundColor="#1E1F22" CornerRadius="6"
+                                       Padding="12,8" BorderColor="Transparent"
+                                       HasShadow="False" HorizontalOptions="Start">
+                                    <HorizontalStackLayout Spacing="8">
+                                        <Label Text="📎" FontSize="20" VerticalOptions="Center" />
+                                        <VerticalStackLayout VerticalOptions="Center">
+                                            <Label Text="{Binding FileName}" FontSize="13"
+                                                   FontAttributes="Bold"
+                                                   TextColor="{StaticResource AccentColor}" />
+                                            <Label Text="{Binding FileSize}" FontSize="10"
+                                                   TextColor="{StaticResource TextSecondary}" />
+                                        </VerticalStackLayout>
+                                    </HorizontalStackLayout>
+                                    <Frame.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnFileClicked" />
+                                    </Frame.GestureRecognizers>
+                                </Frame>
+                                <!-- Reactions -->
+                                <Frame IsVisible="{Binding HasReactions}"
+                                       BackgroundColor="#2B2D31" CornerRadius="8"
+                                       Padding="8,3" BorderColor="#3B3D44"
+                                       HasShadow="False" HorizontalOptions="Start"
+                                       Margin="0,4,0,0">
+                                    <Label Text="{Binding ReactionsText}" FontSize="13"
+                                           TextColor="{StaticResource TextPrimary}" />
+                                </Frame>
+                            </VerticalStackLayout>
+                        </Grid>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+
+            <!-- Message input -->
+            <Grid Grid.Row="2" Padding="16,8" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="2">
+                <!-- Reply indicator -->
+                <Grid x:Name="ReplyBar" Grid.Row="0" IsVisible="False"
+                      ColumnDefinitions="Auto,*,Auto" Padding="8,4"
+                      BackgroundColor="#1E1F22">
+                    <Label Text="↩️" FontSize="12" VerticalOptions="Center" />
+                    <Label x:Name="ReplyLabel" Grid.Column="1" FontSize="12"
+                           TextColor="{StaticResource TextSecondary}"
+                           VerticalOptions="Center" Margin="6,0" LineBreakMode="TailTruncation" />
+                    <Button Grid.Column="2" Text="✕" FontSize="12"
+                            BackgroundColor="Transparent" TextColor="{StaticResource TextMuted}"
+                            WidthRequest="24" HeightRequest="24" Padding="0"
+                            Clicked="OnCancelReply" />
+                </Grid>
+                <!-- Mention autocomplete -->
+                <Frame x:Name="MentionPopup" Grid.Row="1" IsVisible="False"
+                       BackgroundColor="#1E1F22" CornerRadius="6"
+                       Padding="0" BorderColor="#3B3D44" HasShadow="False"
+                       HorizontalOptions="Start" Margin="50,0,0,4">
+                    <VerticalStackLayout x:Name="MentionList" Padding="4" Spacing="0" />
+                </Frame>
+                <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <Button Grid.Column="0" Text="+" FontSize="20" FontAttributes="Bold"
+                            BackgroundColor="{StaticResource InputBackground}"
+                            TextColor="{StaticResource TextSecondary}"
+                            WidthRequest="42" HeightRequest="42" CornerRadius="21"
+                            Padding="0" Clicked="OnAttachClicked" />
+                    <Frame Grid.Column="1" Padding="12,8" CornerRadius="8"
+                           BackgroundColor="{StaticResource InputBackground}"
+                           BorderColor="Transparent" HasShadow="False">
+                        <Editor x:Name="MessageEntry" Placeholder="Написать сообщение..."
+                                PlaceholderColor="{StaticResource TextMuted}"
+                                TextColor="{StaticResource TextPrimary}"
+                                BackgroundColor="Transparent" FontSize="14"
+                                HeightRequest="36" AutoSize="TextChanges"
+                                TextChanged="OnMessageTextChanged" />
+                    </Frame>
+                </Grid>
+                <Label x:Name="TypingLabel" Grid.Row="3" Text=""
+                       FontSize="11" FontAttributes="Italic"
+                       TextColor="{StaticResource TextSecondary}"
+                       Padding="8,0" IsVisible="False" />
+            </Grid>
+        </Grid>
+
+        <!-- Members sidebar (right) -->
+        <Grid Grid.Column="3" BackgroundColor="{StaticResource ChannelList}"
+              RowDefinitions="*">
+            <ScrollView>
+                <VerticalStackLayout x:Name="MembersPanel" Padding="8,12" Spacing="2">
+                </VerticalStackLayout>
+            </ScrollView>
+        </Grid>
+    </Grid>
+</ContentPage>

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ResourceDictionary xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
+
+    <!-- Discord Dark Theme Colors -->
+    <Color x:Key="PageBackground">#2B2D31</Color>
+    <Color x:Key="CardBackground">#1E1F22</Color>
+    <Color x:Key="ServerList">#1E1F22</Color>
+    <Color x:Key="ChannelList">#2B2D31</Color>
+    <Color x:Key="ChatArea">#313338</Color>
+    <Color x:Key="InputBackground">#383A40</Color>
+    <Color x:Key="InputBorder">#383A40</Color>
+    <Color x:Key="AccentColor">#5865F2</Color>
+    <Color x:Key="AccentHover">#4752C4</Color>
+    <Color x:Key="TextPrimary">#F2F3F5</Color>
+    <Color x:Key="TextSecondary">#B5BAC1</Color>
+    <Color x:Key="TextMuted">#6D6F78</Color>
+    <Color x:Key="OnlineGreen">#23A559</Color>
+    <Color x:Key="DangerRed">#DA373C</Color>
+    <Color x:Key="OwnBubble">#313338</Color>
+    <Color x:Key="OtherBubble">#313338</Color>
+    <Color x:Key="HoverBg">#2E3035</Color>
+    <Color x:Key="SelectedBg">#35373C</Color>
+    <Color x:Key="Separator">#3B3D44</Color>
+
+    <Style x:Key="RoundedEntry" TargetType="Entry">
+        <Setter Property="BackgroundColor" Value="{StaticResource InputBackground}" />
+        <Setter Property="TextColor" Value="{StaticResource TextPrimary}" />
+        <Setter Property="PlaceholderColor" Value="{StaticResource TextSecondary}" />
+        <Setter Property="FontSize" Value="14" />
+    </Style>
+
+    <Style x:Key="AccentButton" TargetType="Button">
+        <Setter Property="BackgroundColor" Value="{StaticResource AccentColor}" />
+        <Setter Property="TextColor" Value="White" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="Padding" Value="20,12" />
+    </Style>
+
+    <Style x:Key="LinkButton" TargetType="Button">
+        <Setter Property="BackgroundColor" Value="Transparent" />
+        <Setter Property="TextColor" Value="{StaticResource AccentColor}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="Padding" Value="0" />
+    </Style>
+
+    <Style x:Key="ServerIcon" TargetType="Frame">
+        <Setter Property="WidthRequest" Value="48" />
+        <Setter Property="HeightRequest" Value="48" />
+        <Setter Property="CornerRadius" Value="24" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="HasShadow" Value="False" />
+        <Setter Property="BorderColor" Value="Transparent" />
+        <Setter Property="BackgroundColor" Value="{StaticResource ChatArea}" />
+    </Style>
+
+    <Style x:Key="ChannelButton" TargetType="Button">
+        <Setter Property="BackgroundColor" Value="Transparent" />
+        <Setter Property="TextColor" Value="{StaticResource TextSecondary}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="HorizontalOptions" Value="Fill" />
+        <Setter Property="Padding" Value="8,6" />
+        <Setter Property="CornerRadius" Value="4" />
+    </Style>
+</ResourceDictionary>

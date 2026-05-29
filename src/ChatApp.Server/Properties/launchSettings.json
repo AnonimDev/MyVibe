@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "ChatApp.Server": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:62883;http://localhost:62884"
+    }
+  }
+}

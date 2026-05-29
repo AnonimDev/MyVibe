@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ChatApp.Client.Pages.CallPage"
+             BackgroundColor="#0D0D1A"
+             NavigationPage.HasNavigationBar="False">
+    <Grid>
+        <!-- Remote video fullscreen -->
+        <Image x:Name="RemoteVideoImage" Aspect="AspectFit"
+               HorizontalOptions="Fill" VerticalOptions="Fill"
+               IsVisible="False" />
+
+        <!-- Avatar (shown when no video) -->
+        <Frame x:Name="AvatarFrame" WidthRequest="120" HeightRequest="120"
+               CornerRadius="60" Padding="0"
+               BackgroundColor="{StaticResource AccentColor}"
+               BorderColor="Transparent" HasShadow="False"
+               HorizontalOptions="Center" VerticalOptions="Center">
+            <Label x:Name="CenterAvatar" FontSize="48"
+                   FontAttributes="Bold" TextColor="White"
+                   HorizontalOptions="Center" VerticalOptions="Center" />
+        </Frame>
+
+        <!-- Local video preview (picture-in-picture) -->
+        <Frame x:Name="LocalVideoFrame" WidthRequest="160" HeightRequest="120"
+               CornerRadius="12" Padding="0"
+               BackgroundColor="#000000"
+               BorderColor="#333333" HasShadow="False"
+               HorizontalOptions="End" VerticalOptions="Start"
+               Margin="0,50,16,0" IsVisible="False">
+            <Image x:Name="LocalVideoImage" Aspect="AspectFill"
+                   HorizontalOptions="Fill" VerticalOptions="Fill" />
+        </Frame>
+
+        <!-- Header overlay -->
+        <VerticalStackLayout Spacing="4" HorizontalOptions="Center"
+                             VerticalOptions="Start" Margin="0,16,0,0">
+            <Label x:Name="PeerLabel" FontSize="22" FontAttributes="Bold"
+                   TextColor="{StaticResource TextPrimary}" HorizontalOptions="Center" />
+            <Label x:Name="StatusLabel" Text="Подключение..." FontSize="13"
+                   TextColor="{StaticResource TextSecondary}" HorizontalOptions="Center" />
+            <Label x:Name="TimerLabel" Text="00:00" FontSize="16"
+                   TextColor="{StaticResource TextPrimary}" HorizontalOptions="Center"
+                   IsVisible="False" />
+        </VerticalStackLayout>
+
+        <!-- Controls overlay at bottom -->
+        <HorizontalStackLayout Spacing="24" HorizontalOptions="Center"
+                               VerticalOptions="End" Margin="0,0,0,30">
+            <!-- Mute button -->
+            <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                <Button x:Name="MuteBtn" Text="&#x1F399;" FontSize="22"
+                        BackgroundColor="{StaticResource CardBackground}" TextColor="White"
+                        WidthRequest="56" HeightRequest="56" CornerRadius="28"
+                        Clicked="OnMuteClicked" />
+                <Label x:Name="MuteLabel" Text="Микрофон вкл" FontSize="10"
+                       TextColor="{StaticResource TextSecondary}" HorizontalOptions="Center" />
+            </VerticalStackLayout>
+
+            <!-- Video button -->
+            <VerticalStackLayout x:Name="VideoPanel" Spacing="6" HorizontalOptions="Center" IsVisible="False">
+                <Button x:Name="VideoBtn" Text="&#x1F4F9;" FontSize="22"
+                        BackgroundColor="{StaticResource CardBackground}" TextColor="White"
+                        WidthRequest="56" HeightRequest="56" CornerRadius="28"
+                        Clicked="OnVideoClicked" />
+                <Label x:Name="VideoLabel" Text="Камера вкл" FontSize="10"
+                       TextColor="{StaticResource TextSecondary}" HorizontalOptions="Center" />
+            </VerticalStackLayout>
+
+            <!-- Screen share button -->
+            <VerticalStackLayout x:Name="ScreenSharePanel" Spacing="6" HorizontalOptions="Center" IsVisible="False">
+                <Button x:Name="ScreenShareBtn" Text="&#x1F5A5;" FontSize="22"
+                        BackgroundColor="{StaticResource CardBackground}" TextColor="White"
+                        WidthRequest="56" HeightRequest="56" CornerRadius="28"
+                        Clicked="OnScreenShareClicked" />
+                <Label x:Name="ScreenShareLabel" Text="Экран" FontSize="10"
+                       TextColor="{StaticResource TextSecondary}" HorizontalOptions="Center" />
+            </VerticalStackLayout>
+
+            <!-- Settings button -->
+            <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                <Button Text="&#x2699;" FontSize="20"
+                        BackgroundColor="{StaticResource CardBackground}" TextColor="White"
+                        WidthRequest="56" HeightRequest="56" CornerRadius="28"
+                        Clicked="OnSettingsClicked" />
+                <Label Text="Устройства" FontSize="10"
+                       TextColor="{StaticResource TextSecondary}" HorizontalOptions="Center" />
+            </VerticalStackLayout>
+
+            <!-- Hangup button -->
+            <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                <Button Text="&#x26D4;" FontSize="20"
+                        BackgroundColor="#D63031" TextColor="White"
+                        WidthRequest="56" HeightRequest="56" CornerRadius="28"
+                        Clicked="OnHangupClicked" />
+                <Label Text="Завершить" FontSize="10"
+                       TextColor="{StaticResource TextSecondary}" HorizontalOptions="Center" />
+            </VerticalStackLayout>
+        </HorizontalStackLayout>
+    </Grid>
+</ContentPage>

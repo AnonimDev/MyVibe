@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ChatApp.Client.Pages.RegisterPage"
+             BackgroundColor="{StaticResource PageBackground}"
+             NavigationPage.HasNavigationBar="False">
+    <Grid VerticalOptions="Center" HorizontalOptions="Center" Padding="40"
+          WidthRequest="400">
+        <Frame BackgroundColor="{StaticResource CardBackground}"
+               CornerRadius="8" Padding="32" BorderColor="Transparent"
+               HasShadow="False">
+            <VerticalStackLayout Spacing="20">
+                <Label Text="Регистрация" FontSize="28" FontAttributes="Bold"
+                       TextColor="{StaticResource AccentColor}"
+                       HorizontalOptions="Center" />
+                <Label Text="Создайте новый аккаунт" FontSize="14"
+                       TextColor="{StaticResource TextSecondary}"
+                       HorizontalOptions="Center" />
+
+                <Entry x:Name="UsernameEntry" Placeholder="Имя пользователя"
+                       ReturnType="Next"
+                       Style="{StaticResource RoundedEntry}" />
+
+                <Entry x:Name="PasswordEntry" Placeholder="Пароль"
+                       IsPassword="True"
+                       ReturnType="Next"
+                       Style="{StaticResource RoundedEntry}" />
+
+                <Entry x:Name="ConfirmPasswordEntry" Placeholder="Подтвердите пароль"
+                       IsPassword="True"
+                       ReturnType="Go"
+                       Completed="OnRegisterClicked"
+                       Style="{StaticResource RoundedEntry}" />
+
+                <Label x:Name="ErrorLabel" TextColor="#FF6B6B"
+                       FontSize="12" IsVisible="False"
+                       HorizontalOptions="Center" />
+
+                <Button Text="Зарегистрироваться" Style="{StaticResource AccentButton}"
+                        Clicked="OnRegisterClicked" />
+
+                <Button Text="Уже есть аккаунт? Войти"
+                        Style="{StaticResource LinkButton}"
+                        Clicked="OnBackToLoginTapped" />
+            </VerticalStackLayout>
+        </Frame>
+    </Grid>
+</ContentPage>

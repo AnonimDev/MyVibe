@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ChatApp.Client.Pages.ProfilePage"
+             BackgroundColor="#1E1F22"
+             NavigationPage.HasNavigationBar="False">
+    <Grid VerticalOptions="Center" HorizontalOptions="Center" WidthRequest="450" Padding="20">
+        <Frame BackgroundColor="#2B2D31" CornerRadius="8" Padding="0"
+               BorderColor="Transparent" HasShadow="False">
+            <VerticalStackLayout Spacing="0">
+                <!-- Banner -->
+                <BoxView x:Name="BannerBox" HeightRequest="80" CornerRadius="8,8,0,0"
+                         Color="#5865F2" />
+
+                <!-- Avatar -->
+                <Frame WidthRequest="80" HeightRequest="80" CornerRadius="40"
+                       Padding="0" Margin="20,-40,0,0" HasShadow="False"
+                       BackgroundColor="#5865F2" BorderColor="#2B2D31"
+                       HorizontalOptions="Start">
+                    <Label x:Name="AvatarLabel" FontSize="28" FontAttributes="Bold"
+                           TextColor="White" HorizontalOptions="Center" VerticalOptions="Center" />
+                </Frame>
+
+                <VerticalStackLayout Padding="24,12,24,24" Spacing="16">
+                    <!-- Display Name -->
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="ОТОБРАЖАЕМОЕ ИМЯ" FontSize="11" FontAttributes="Bold"
+                               TextColor="#B5BAC1" />
+                        <Entry x:Name="DisplayNameEntry" Placeholder="Имя"
+                               BackgroundColor="#1E1F22" TextColor="#F2F3F5"
+                               PlaceholderColor="#6D6F78" FontSize="14" />
+                    </VerticalStackLayout>
+
+                    <!-- Custom Status -->
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="ПОЛЬЗОВАТЕЛЬСКИЙ СТАТУС" FontSize="11" FontAttributes="Bold"
+                               TextColor="#B5BAC1" />
+                        <Entry x:Name="CustomStatusEntry" Placeholder="Чем занимаетесь?"
+                               BackgroundColor="#1E1F22" TextColor="#F2F3F5"
+                               PlaceholderColor="#6D6F78" FontSize="14" />
+                    </VerticalStackLayout>
+
+                    <!-- About Me -->
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="ОБО МНЕ" FontSize="11" FontAttributes="Bold"
+                               TextColor="#B5BAC1" />
+                        <Editor x:Name="AboutMeEditor" Placeholder="Расскажите о себе"
+                                BackgroundColor="#1E1F22" TextColor="#F2F3F5"
+                                PlaceholderColor="#6D6F78" FontSize="14"
+                                HeightRequest="80" />
+                    </VerticalStackLayout>
+
+                    <!-- Profile Color -->
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="ЦВЕТ БАННЕРА" FontSize="11" FontAttributes="Bold"
+                               TextColor="#B5BAC1" />
+                        <HorizontalStackLayout Spacing="8">
+                            <Frame WidthRequest="32" HeightRequest="32" CornerRadius="16"
+                                   Padding="0" BackgroundColor="#5865F2" BorderColor="Transparent"
+                                   HasShadow="False">
+                                <Frame.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnColorClicked"
+                                        CommandParameter="#5865F2" />
+                                </Frame.GestureRecognizers>
+                            </Frame>
+                            <Frame WidthRequest="32" HeightRequest="32" CornerRadius="16"
+                                   Padding="0" BackgroundColor="#EB459E" BorderColor="Transparent"
+                                   HasShadow="False">
+                                <Frame.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnColorClicked"
+                                        CommandParameter="#EB459E" />
+                                </Frame.GestureRecognizers>
+                            </Frame>
+                            <Frame WidthRequest="32" HeightRequest="32" CornerRadius="16"
+                                   Padding="0" BackgroundColor="#57F287" BorderColor="Transparent"
+                                   HasShadow="False">
+                                <Frame.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnColorClicked"
+                                        CommandParameter="#57F287" />
+                                </Frame.GestureRecognizers>
+                            </Frame>
+                            <Frame WidthRequest="32" HeightRequest="32" CornerRadius="16"
+                                   Padding="0" BackgroundColor="#FEE75C" BorderColor="Transparent"
+                                   HasShadow="False">
+                                <Frame.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnColorClicked"
+                                        CommandParameter="#FEE75C" />
+                                </Frame.GestureRecognizers>
+                            </Frame>
+                            <Frame WidthRequest="32" HeightRequest="32" CornerRadius="16"
+                                   Padding="0" BackgroundColor="#ED4245" BorderColor="Transparent"
+                                   HasShadow="False">
+                                <Frame.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnColorClicked"
+                                        CommandParameter="#ED4245" />
+                                </Frame.GestureRecognizers>
+                            </Frame>
+                        </HorizontalStackLayout>
+                    </VerticalStackLayout>
+
+                    <!-- Status -->
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="СТАТУС" FontSize="11" FontAttributes="Bold"
+                               TextColor="#B5BAC1" />
+                        <HorizontalStackLayout Spacing="12">
+                            <Button Text="🟢 В сети" FontSize="12" Padding="8,4"
+                                    BackgroundColor="#1E1F22" TextColor="#23A559"
+                                    CornerRadius="4" Clicked="OnStatusClicked"
+                                    CommandParameter="online" />
+                            <Button Text="🌙 Не беспокоить" FontSize="12" Padding="8,4"
+                                    BackgroundColor="#1E1F22" TextColor="#F0B232"
+                                    CornerRadius="4" Clicked="OnStatusClicked"
+                                    CommandParameter="idle" />
+                            <Button Text="⛔ Не беспокоить" FontSize="12" Padding="8,4"
+                                    BackgroundColor="#1E1F22" TextColor="#ED4245"
+                                    CornerRadius="4" Clicked="OnStatusClicked"
+                                    CommandParameter="dnd" />
+                        </HorizontalStackLayout>
+                    </VerticalStackLayout>
+
+                    <!-- Buttons -->
+                    <HorizontalStackLayout Spacing="12" HorizontalOptions="End">
+                        <Button Text="Отмена" BackgroundColor="Transparent"
+                                TextColor="#B5BAC1" FontSize="14" Clicked="OnCancelClicked" />
+                        <Button Text="Сохранить" BackgroundColor="#5865F2"
+                                TextColor="White" FontSize="14" CornerRadius="4"
+                                Padding="16,8" Clicked="OnSaveClicked" />
+                    </HorizontalStackLayout>
+                </VerticalStackLayout>
+            </VerticalStackLayout>
+        </Frame>
+    </Grid>
+</ContentPage>

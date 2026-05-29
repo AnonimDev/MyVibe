@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ChatApp.Client.Pages.IncomingCallPage"
+             BackgroundColor="{StaticResource PageBackground}"
+             NavigationPage.HasNavigationBar="False">
+    <Grid VerticalOptions="Center" HorizontalOptions="Center" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="20">
+        <!-- Avatar -->
+        <Frame Grid.Row="0" WidthRequest="100" HeightRequest="100"
+               CornerRadius="50" Padding="0"
+               BackgroundColor="{StaticResource AccentColor}"
+               BorderColor="Transparent" HasShadow="False"
+               HorizontalOptions="Center">
+            <Label x:Name="AvatarLabel" FontSize="40"
+                   FontAttributes="Bold" TextColor="White"
+                   HorizontalOptions="Center" VerticalOptions="Center" />
+        </Frame>
+
+        <!-- Caller name -->
+        <Label Grid.Row="1" x:Name="CallerLabel" FontSize="24"
+               FontAttributes="Bold" TextColor="{StaticResource TextPrimary}"
+               HorizontalOptions="Center" />
+
+        <!-- Call type -->
+        <Label Grid.Row="2" x:Name="CallTypeLabel" FontSize="14"
+               TextColor="{StaticResource TextSecondary}"
+               HorizontalOptions="Center" />
+
+        <!-- Buttons -->
+        <HorizontalStackLayout Grid.Row="3" Spacing="40" HorizontalOptions="Center">
+            <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
+                <Button Grid.Row="0" Text="&#x2716;" FontSize="24"
+                        BackgroundColor="#D63031" TextColor="White"
+                        WidthRequest="64" HeightRequest="64" CornerRadius="32"
+                        Clicked="OnDeclineClicked" />
+                <Label Grid.Row="1" Text="Отклонить" FontSize="11"
+                       TextColor="{StaticResource TextSecondary}"
+                       HorizontalOptions="Center" />
+            </Grid>
+            <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
+                <Button Grid.Row="0" Text="&#x1F4DE;" FontSize="26"
+                        BackgroundColor="#00B894" TextColor="White"
+                        WidthRequest="64" HeightRequest="64" CornerRadius="32"
+                        Clicked="OnAcceptClicked" />
+                <Label Grid.Row="1" Text="Принять" FontSize="11"
+                       TextColor="{StaticResource TextSecondary}"
+                       HorizontalOptions="Center" />
+            </Grid>
+        </HorizontalStackLayout>
+    </Grid>
+</ContentPage>
