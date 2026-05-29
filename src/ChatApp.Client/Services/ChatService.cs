@@ -20,10 +20,8 @@ public class ChatService
     public event Action? CallEnded;
     public event Action? AlreadyLoggedIn;
 
-    // VoIP audio
-    public event Action<byte[]>? AudioDataReceived;
-    public event Action<byte[]>? VideoDataReceived;
-    public event Action<byte[]>? ScreenDataReceived;
+    // VoIP audio (sender username, opus payload)
+    public event Action<string, byte[]>? AudioDataReceived;
 
     // Channel events
     public event Action<ChannelMsg>? ChannelMessageReceived;
@@ -86,14 +84,8 @@ public class ChatService
         _connection.On("AlreadyLoggedIn", () =>
             AlreadyLoggedIn?.Invoke());
 
-        _connection.On<byte[]>("AudioData", data =>
-            AudioDataReceived?.Invoke(data));
-
-        _connection.On<byte[]>("VideoData", data =>
-            VideoDataReceived?.Invoke(data));
-
-        _connection.On<byte[]>("ScreenData", data =>
-            ScreenDataReceived?.Invoke(data));
+        _connection.On<string, byte[]>("AudioData", (sender, data) =>
+            AudioDataReceived?.Invoke(sender, data));
 
         _connection.On<ChannelMsg>("ChannelMessage", msg =>
             ChannelMessageReceived?.Invoke(msg));
@@ -175,18 +167,6 @@ public class ChatService
     {
         if (_connection is not null && _connection.State == HubConnectionState.Connected)
             await _connection.SendAsync("SendAudio", opusData);
-    }
-
-    public async Task SendVideoAsync(byte[] frame)
-    {
-        if (_connection is not null && _connection.State == HubConnectionState.Connected)
-            await _connection.SendAsync("SendVideo", frame);
-    }
-
-    public async Task SendScreenAsync(byte[] frame)
-    {
-        if (_connection is not null && _connection.State == HubConnectionState.Connected)
-            await _connection.SendAsync("SendScreen", frame);
     }
 
     public async Task StartVoipCallAsync(string target)

@@ -1,12 +1,26 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
+using System.Text;
 
 namespace ChatApp.Server;
 
+// Media relay for group calls.
+//
+// Wire protocol (binary WebSocket):
+//   client -> server:  [kind:1][type:1][payload...]
+//   server -> client:  [nameLen:1][name:nameLen][kind:1][type:1][payload...]
+//
+//   kind: 0 = camera, 1 = screen share
+//   type: 0 = H.264 keyframe, 1 = H.264 delta, 2 = JPEG, 3 = stream stopped (no payload)
+//
+// The server tags every forwarded frame with the sender's username so receivers
+// can route each stream to its own decoder/tile instead of collapsing everyone
+// onto a single surface.
 public static class MediaRelay
 {
     private static readonly ConcurrentDictionary<string, WebSocket> _connections = new();
     private static readonly ConcurrentDictionary<int, HashSet<string>> _voiceRooms = new();
+    // Last H.264 keyframe per "username:kind", already framed for forwarding.
     private static readonly ConcurrentDictionary<string, byte[]> _lastKeyframes = new();
 
     public static void JoinVoiceRoom(int channelId, string username)
@@ -19,15 +33,23 @@ public static class MediaRelay
     {
         if (_voiceRooms.TryGetValue(channelId, out var room))
             lock (room) { room.Remove(username); }
-        _lastKeyframes.TryRemove(username, out _);
+        RemoveKeyframes(username);
+    }
+
+    private static void RemoveKeyframes(string username)
+    {
+        foreach (var key in _lastKeyframes.Keys)
+            if (key.StartsWith(username + ":", StringComparison.Ordinal))
+                _lastKeyframes.TryRemove(key, out _);
     }
 
     public static async Task HandleAsync(WebSocket ws, string username)
     {
+        if (string.IsNullOrEmpty(username)) { return; }
         _connections[username] = ws;
+        var nameBytes = Encoding.UTF8.GetBytes(username);
         var buffer = new byte[2 * 1024 * 1024];
 
-        // Send existing keyframes to new joiner
         await SendExistingKeyframes(ws, username);
 
         try
@@ -37,79 +59,91 @@ public static class MediaRelay
                 var result = await ws.ReceiveAsync(buffer, CancellationToken.None);
                 if (result.MessageType == WebSocketMessageType.Close) break;
                 if (result.MessageType != WebSocketMessageType.Binary) continue;
+                if (result.Count < 2) continue;
 
-                var data = new ReadOnlyMemory<byte>(buffer, 0, result.Count);
+                byte kind = buffer[0];
+                byte type = buffer[1];
 
-                // Store keyframe (first byte = 0 means keyframe)
-                if (result.Count > 1 && buffer[0] == 0)
-                {
-                    var copy = new byte[result.Count];
-                    Buffer.BlockCopy(buffer, 0, copy, 0, result.Count);
-                    _lastKeyframes[username] = copy;
-                }
+                // Build forwarded packet: [nameLen][name][kind][type][payload]
+                var framed = new byte[1 + nameBytes.Length + result.Count];
+                framed[0] = (byte)nameBytes.Length;
+                Buffer.BlockCopy(nameBytes, 0, framed, 1, nameBytes.Length);
+                Buffer.BlockCopy(buffer, 0, framed, 1 + nameBytes.Length, result.Count);
 
-                // Try DM call peer first
-                var peer = Hubs.ChatHub.GetCallPeer(username);
-                if (peer != null && _connections.TryGetValue(peer, out var peerWs) && peerWs.State == WebSocketState.Open)
-                {
-                    await peerWs.SendAsync(data, WebSocketMessageType.Binary, true, CancellationToken.None);
-                    continue;
-                }
+                var keyframeKey = $"{username}:{kind}";
+                if (type == 0)
+                    _lastKeyframes[keyframeKey] = framed;          // remember latest keyframe
+                else if (type == 3)
+                    _lastKeyframes.TryRemove(keyframeKey, out _);  // stream stopped
 
-                // Otherwise broadcast to voice room
-                foreach (var (channelId, room) in _voiceRooms)
-                {
-                    HashSet<string> members;
-                    lock (room) { members = room.ToHashSet(); }
-
-                    if (!members.Contains(username)) continue;
-
-                    foreach (var member in members)
-                    {
-                        if (member == username) continue;
-                        if (_connections.TryGetValue(member, out var memberWs) && memberWs.State == WebSocketState.Open)
-                        {
-                            try
-                            {
-                                await memberWs.SendAsync(data, WebSocketMessageType.Binary, true, CancellationToken.None);
-                            }
-                            catch { }
-                        }
-                    }
-                    break;
-                }
+                await ForwardToRoom(username, framed);
             }
         }
         catch { }
         finally
         {
             _connections.TryRemove(username, out _);
-            _lastKeyframes.TryRemove(username, out _);
+            // Tell everyone this user's streams are gone so their tiles disappear.
+            await BroadcastStop(username, nameBytes);
+            RemoveKeyframes(username);
             if (ws.State == WebSocketState.Open)
                 await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
         }
     }
 
+    private static async Task ForwardToRoom(string sender, byte[] framed)
+    {
+        foreach (var (_, room) in _voiceRooms)
+        {
+            HashSet<string> members;
+            lock (room) { members = room.ToHashSet(); }
+            if (!members.Contains(sender)) continue;
+
+            foreach (var member in members)
+            {
+                if (member == sender) continue;
+                if (_connections.TryGetValue(member, out var memberWs) && memberWs.State == WebSocketState.Open)
+                {
+                    try { await memberWs.SendAsync(framed, WebSocketMessageType.Binary, true, CancellationToken.None); }
+                    catch { }
+                }
+            }
+            break;
+        }
+    }
+
+    private static async Task BroadcastStop(string username, byte[] nameBytes)
+    {
+        // Synthesize "stream stopped" frames for both camera and screen.
+        foreach (byte kind in new byte[] { 0, 1 })
+        {
+            var stop = new byte[1 + nameBytes.Length + 2];
+            stop[0] = (byte)nameBytes.Length;
+            Buffer.BlockCopy(nameBytes, 0, stop, 1, nameBytes.Length);
+            stop[1 + nameBytes.Length] = kind;
+            stop[2 + nameBytes.Length] = 3; // type = stopped
+            await ForwardToRoom(username, stop);
+        }
+    }
+
     private static async Task SendExistingKeyframes(WebSocket ws, string username)
     {
-        // Find which room this user is in
-        foreach (var (channelId, room) in _voiceRooms)
+        foreach (var (_, room) in _voiceRooms)
         {
             HashSet<string> members;
             lock (room) { members = room.ToHashSet(); }
             if (!members.Contains(username)) continue;
 
-            // Send keyframes from other members
             foreach (var member in members)
             {
                 if (member == username) continue;
-                if (_lastKeyframes.TryGetValue(member, out var keyframe))
+                foreach (byte kind in new byte[] { 0, 1 })
                 {
-                    try
+                    if (_lastKeyframes.TryGetValue($"{member}:{kind}", out var keyframe))
                     {
-                        await ws.SendAsync(keyframe, WebSocketMessageType.Binary, true, CancellationToken.None);
+                        try { await ws.SendAsync(keyframe, WebSocketMessageType.Binary, true, CancellationToken.None); }
+                        catch { }
                     }
-                    catch { }
                 }
             }
             break;

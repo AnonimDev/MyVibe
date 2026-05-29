@@ -5,32 +5,10 @@
              BackgroundColor="#0D0D1A"
              NavigationPage.HasNavigationBar="False">
     <Grid>
-        <!-- Remote video fullscreen -->
-        <Image x:Name="RemoteVideoImage" Aspect="AspectFit"
-               HorizontalOptions="Fill" VerticalOptions="Fill"
-               IsVisible="False" />
-
-        <!-- Avatar (shown when no video) -->
-        <Frame x:Name="AvatarFrame" WidthRequest="120" HeightRequest="120"
-               CornerRadius="60" Padding="0"
-               BackgroundColor="{StaticResource AccentColor}"
-               BorderColor="Transparent" HasShadow="False"
-               HorizontalOptions="Center" VerticalOptions="Center">
-            <Label x:Name="CenterAvatar" FontSize="48"
-                   FontAttributes="Bold" TextColor="White"
-                   HorizontalOptions="Center" VerticalOptions="Center" />
-        </Frame>
-
-        <!-- Local video preview (picture-in-picture) -->
-        <Frame x:Name="LocalVideoFrame" WidthRequest="160" HeightRequest="120"
-               CornerRadius="12" Padding="0"
-               BackgroundColor="#000000"
-               BorderColor="#333333" HasShadow="False"
-               HorizontalOptions="End" VerticalOptions="Start"
-               Margin="0,50,16,0" IsVisible="False">
-            <Image x:Name="LocalVideoImage" Aspect="AspectFill"
-                   HorizontalOptions="Fill" VerticalOptions="Fill" />
-        </Frame>
+        <!-- Video tile grid (one tile per participant stream) -->
+        <Grid x:Name="VideoGrid" RowSpacing="6" ColumnSpacing="6"
+              Padding="8,70,8,100"
+              HorizontalOptions="Fill" VerticalOptions="Fill" />
 
         <!-- Header overlay -->
         <VerticalStackLayout Spacing="4" HorizontalOptions="Center"
@@ -47,7 +25,6 @@
         <!-- Controls overlay at bottom -->
         <HorizontalStackLayout Spacing="24" HorizontalOptions="Center"
                                VerticalOptions="End" Margin="0,0,0,30">
-            <!-- Mute button -->
             <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
                 <Button x:Name="MuteBtn" Text="&#x1F399;" FontSize="22"
                         BackgroundColor="{StaticResource CardBackground}" TextColor="White"
@@ -57,17 +34,15 @@
                        TextColor="{StaticResource TextSecondary}" HorizontalOptions="Center" />
             </VerticalStackLayout>
 
-            <!-- Video button -->
             <VerticalStackLayout x:Name="VideoPanel" Spacing="6" HorizontalOptions="Center" IsVisible="False">
                 <Button x:Name="VideoBtn" Text="&#x1F4F9;" FontSize="22"
                         BackgroundColor="{StaticResource CardBackground}" TextColor="White"
                         WidthRequest="56" HeightRequest="56" CornerRadius="28"
                         Clicked="OnVideoClicked" />
-                <Label x:Name="VideoLabel" Text="Камера вкл" FontSize="10"
+                <Label x:Name="VideoLabel" Text="Камера выкл" FontSize="10"
                        TextColor="{StaticResource TextSecondary}" HorizontalOptions="Center" />
             </VerticalStackLayout>
 
-            <!-- Screen share button -->
             <VerticalStackLayout x:Name="ScreenSharePanel" Spacing="6" HorizontalOptions="Center" IsVisible="False">
                 <Button x:Name="ScreenShareBtn" Text="&#x1F5A5;" FontSize="22"
                         BackgroundColor="{StaticResource CardBackground}" TextColor="White"
@@ -77,7 +52,6 @@
                        TextColor="{StaticResource TextSecondary}" HorizontalOptions="Center" />
             </VerticalStackLayout>
 
-            <!-- Settings button -->
             <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
                 <Button Text="&#x2699;" FontSize="20"
                         BackgroundColor="{StaticResource CardBackground}" TextColor="White"
@@ -87,7 +61,6 @@
                        TextColor="{StaticResource TextSecondary}" HorizontalOptions="Center" />
             </VerticalStackLayout>
 
-            <!-- Hangup button -->
             <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
                 <Button Text="&#x26D4;" FontSize="20"
                         BackgroundColor="#D63031" TextColor="White"

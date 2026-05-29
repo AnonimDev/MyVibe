@@ -1,30 +1,57 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
+using System.Text;
 using Concentus;
 using Concentus.Enums;
 using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 using SIPSorceryMedia.Abstractions;
-using SIPSorceryMedia.Encoders;
 using System.Drawing;
 using System.Drawing.Imaging;
 using DrawingImageFormat = System.Drawing.Imaging.ImageFormat;
 
 namespace ChatApp.Client.Services;
 
+// Group-call media engine.
+//
+// Wire protocol (binary WebSocket /media):
+//   client -> server:  [kind:1][type:1][payload...]
+//   server -> client:  [nameLen:1][name][kind:1][type:1][payload...]
+//
+//   kind: 0 = camera, 1 = screen share
+//   type: 0 = H.264 keyframe, 1 = H.264 delta, 2 = JPEG, 3 = stream stopped
+//
+// Every remote stream (sender + kind) gets its own decoder so frames from
+// different participants never collapse onto a single surface. Audio is decoded
+// per-sender and summed through a mixer, so simultaneous speakers don't clobber
+// each other.
 public class VoipService : IDisposable
 {
+    public const byte KindCamera = 0;
+    public const byte KindScreen = 1;
+    private const byte TypeKeyframe = 0;
+    private const byte TypeDelta = 1;
+    private const byte TypeJpeg = 2;
+    private const byte TypeStopped = 3;
+
     private readonly ChatService _chatService;
     private WaveInEvent? _waveIn;
     private WaveOutEvent? _waveOut;
-    private BufferedWaveProvider? _playBuffer;
     private IOpusEncoder? _encoder;
-    private IOpusDecoder? _decoder;
     private bool _muted;
     private bool _running;
 
+    // Per-sender audio decode + mix
+    private MixingSampleProvider? _mixer;
+    private readonly Dictionary<string, IOpusDecoder> _audioDecoders = new();
+    private readonly Dictionary<string, BufferedWaveProvider> _audioBuffers = new();
+    private readonly object _audioLock = new();
+
+    // Per-(sender:kind) video decoders
+    private readonly ConcurrentDictionary<string, HardwareDecoder?> _videoDecoders = new();
+
     // Video
     private HardwareEncoder? _videoEncoder;
-    private HardwareDecoder? _videoDecoder;
     private SIPSorceryMedia.Windows.WindowsVideoEndPoint? _cameraEndPoint;
     private bool _videoActive;
     private DateTime _lastVideoSend;
@@ -46,14 +73,11 @@ public class VoipService : IDisposable
     private MemoryStream _jpegStream = new();
     private ImageCodecInfo? _jpegCodec;
     private EncoderParameters? _encoderParams;
-    private int _lastScreenWidth;
-    private int _lastScreenHeight;
 
     private const int SampleRate = 16000;
     private const int Channels = 1;
     private const int FrameMs = 20;
     private const int FrameSamples = SampleRate * FrameMs / 1000;
-    private const int KeyFrameEvery = 30;
 
     // Adaptive FPS + backpressure
     private int _currentVideoFps = 15;
@@ -63,12 +87,16 @@ public class VoipService : IDisposable
     private volatile bool _videoSending;
     private volatile bool _screenSending;
 
+    public string Username => _username ?? "";
     public bool IsMuted => _muted;
     public bool IsVideoActive => _videoActive;
     public bool IsScreenSharing => _screenSharing;
     public event Action? OnCallConnected;
     public event Action? OnCallEnded;
-    public event Action<byte[], int, int>? OnRemoteVideoFrame;
+
+    // streamId = "sender:kind"; data is BGR (w,h>0) or JPEG (w==h==0)
+    public event Action<string, string, int, byte[], int, int>? OnRemoteVideoFrame;
+    public event Action<string>? OnRemoteStreamRemoved;
     public event Action<byte[], int, int>? OnLocalVideoFrame;
 
     public int AudioInputDeviceIndex { get; set; } = -1;
@@ -78,26 +106,26 @@ public class VoipService : IDisposable
     {
         _chatService = chatService;
         _username = username;
-        // Convert http(s) to ws(s)
-        _mediaServerUrl = serverUrl.Replace("https://", "wss://").Replace("http://", "ws://").TrimEnd('/') + "/media?user=" + Uri.EscapeDataString(username);
+        _mediaServerUrl = serverUrl.Replace("https://", "wss://").Replace("http://", "ws://").TrimEnd('/')
+            + "/media?user=" + Uri.EscapeDataString(username);
     }
+
+    private static string StreamId(string sender, int kind) => $"{sender}:{kind}";
 
     public void Start(string peerUsername)
     {
         _encoder = OpusCodecFactory.CreateEncoder(SampleRate, Channels, OpusApplication.OPUS_APPLICATION_VOIP);
-        _decoder = OpusCodecFactory.CreateDecoder(SampleRate, Channels);
 
-        _playBuffer = new BufferedWaveProvider(new WaveFormat(SampleRate, 16, Channels))
+        _mixer = new MixingSampleProvider(WaveFormat.CreateIeeeFloatWaveFormat(SampleRate, Channels))
         {
-            BufferDuration = TimeSpan.FromSeconds(2),
-            DiscardOnBufferOverflow = true
+            ReadFully = true // keep playing silence so inputs are never auto-removed mid-call
         };
 
         _waveOut = new WaveOutEvent
         {
             DeviceNumber = AudioOutputDeviceIndex >= 0 ? AudioOutputDeviceIndex : -1
         };
-        _waveOut.Init(_playBuffer);
+        _waveOut.Init(_mixer.ToWaveProvider16());
         _waveOut.Play();
 
         _waveIn = new WaveInEvent
@@ -111,26 +139,6 @@ public class VoipService : IDisposable
 
         _chatService.AudioDataReceived += OnAudioReceived;
         _running = true;
-
-        // Init H.264 decoder
-        try
-        {
-            _videoDecoder = new HardwareDecoder();
-            if (!_videoDecoder.Initialize())
-            {
-                _videoDecoder = null;
-                AppLogger.Log("[Voip] H.264 decoder init failed, using JPEG fallback");
-            }
-            else
-            {
-                AppLogger.Log("[Voip] H.264 decoder ready");
-            }
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Log("Voip.DecoderInit", ex);
-            _videoDecoder = null;
-        }
 
         _ = ConnectMediaWebSocketAsync();
 
@@ -162,34 +170,84 @@ public class VoipService : IDisposable
             {
                 var result = await _mediaWs.ReceiveAsync(buffer, CancellationToken.None);
                 if (result.MessageType == WebSocketMessageType.Close) break;
-                if (result.Count <= 1) continue;
+                if (result.MessageType != WebSocketMessageType.Binary) continue;
+                if (result.Count < 3) continue;
 
-                if (_videoDecoder != null)
-                {
-                    // H.264 mode: first byte is type, rest is H.264 data
-                    var h264 = new byte[result.Count - 1];
-                    Array.Copy(buffer, 1, h264, 0, h264.Length);
+                // [nameLen][name][kind][type][payload]
+                int nameLen = buffer[0];
+                if (result.Count < 1 + nameLen + 2) continue;
+                var sender = Encoding.UTF8.GetString(buffer, 1, nameLen);
+                int kind = buffer[1 + nameLen];
+                int type = buffer[1 + nameLen + 1];
+                int payloadOffset = 1 + nameLen + 2;
+                int payloadLen = result.Count - payloadOffset;
 
-                    var bgr = _videoDecoder.Decode(h264, out int w, out int h);
-                    if (bgr != null && w > 0 && h > 0)
-                        OnRemoteVideoFrame?.Invoke(bgr, w, h);
-                }
-                else
+                var streamId = StreamId(sender, kind);
+
+                if (type == TypeStopped)
                 {
-                    // JPEG fallback
-                    var data = new byte[result.Count];
-                    Array.Copy(buffer, data, result.Count);
-                    OnRemoteVideoFrame?.Invoke(data, 0, 0);
+                    RemoveRemoteStream(streamId);
+                    continue;
                 }
+
+                if (payloadLen <= 0) continue;
+
+                if (type == TypeJpeg)
+                {
+                    var jpeg = new byte[payloadLen];
+                    Buffer.BlockCopy(buffer, payloadOffset, jpeg, 0, payloadLen);
+                    OnRemoteVideoFrame?.Invoke(streamId, sender, kind, jpeg, 0, 0);
+                    continue;
+                }
+
+                // H.264 (keyframe or delta). The sender already stripped the
+                // encoder's type byte, so the payload is raw H.264 NAL data.
+                // Keyframes carry in-band SPS/PPS (no global-header flag set on
+                // the encoder), so a replayed keyframe decodes standalone for
+                // late joiners.
+                var decoder = GetOrCreateVideoDecoder(streamId);
+                if (decoder == null) continue; // decoder unavailable -> skip
+
+                var h264 = new byte[payloadLen];
+                Buffer.BlockCopy(buffer, payloadOffset, h264, 0, payloadLen);
+                var bgr = decoder.Decode(h264, out int w, out int h);
+                if (bgr != null && w > 0 && h > 0)
+                    OnRemoteVideoFrame?.Invoke(streamId, sender, kind, bgr, w, h);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Log("Voip.ReceiveMediaLoop", ex);
+        }
     }
+
+    private HardwareDecoder? GetOrCreateVideoDecoder(string streamId)
+    {
+        return _videoDecoders.GetOrAdd(streamId, _ =>
+        {
+            try
+            {
+                var dec = new HardwareDecoder();
+                if (dec.Initialize()) return dec;
+                dec.Dispose();
+            }
+            catch (Exception ex) { AppLogger.Log("Voip.DecoderInit", ex); }
+            return null;
+        });
+    }
+
+    private void RemoveRemoteStream(string streamId)
+    {
+        if (_videoDecoders.TryRemove(streamId, out var dec))
+            dec?.Dispose();
+        OnRemoteStreamRemoved?.Invoke(streamId);
+    }
+
+    // --- Audio ---
 
     private void OnMicData(object? sender, WaveInEventArgs e)
     {
         if (_muted || !_running || _encoder == null) return;
-
         try
         {
             var pcm = new short[e.BytesRecorded / 2];
@@ -210,31 +268,54 @@ public class VoipService : IDisposable
         }
     }
 
-    private void OnAudioReceived(byte[] opusData)
+    private void OnAudioReceived(string sender, byte[] opusData)
     {
-        if (!_running || _decoder == null || _playBuffer == null) return;
-
+        if (!_running || string.IsNullOrEmpty(sender)) return;
         try
         {
+            IOpusDecoder decoder;
+            BufferedWaveProvider buffer;
+            lock (_audioLock)
+            {
+                if (!_audioDecoders.TryGetValue(sender, out decoder!))
+                {
+                    decoder = OpusCodecFactory.CreateDecoder(SampleRate, Channels);
+                    _audioDecoders[sender] = decoder;
+
+                    buffer = new BufferedWaveProvider(new WaveFormat(SampleRate, 16, Channels))
+                    {
+                        BufferDuration = TimeSpan.FromSeconds(2),
+                        DiscardOnBufferOverflow = true
+                    };
+                    _audioBuffers[sender] = buffer;
+                    _mixer?.AddMixerInput(buffer.ToSampleProvider());
+                }
+                else
+                {
+                    buffer = _audioBuffers[sender];
+                }
+            }
+
             var pcm = new short[FrameSamples];
-            int samples = _decoder.Decode(opusData.AsSpan(), pcm.AsSpan(), FrameSamples, false);
+            int samples = decoder.Decode(opusData.AsSpan(), pcm.AsSpan(), FrameSamples, false);
             if (samples > 0)
             {
                 var bytes = new byte[samples * 2];
                 Buffer.BlockCopy(pcm, 0, bytes, 0, bytes.Length);
-                _playBuffer.AddSamples(bytes, 0, bytes.Length);
+                buffer.AddSamples(bytes, 0, bytes.Length);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Log("Voip.OnAudioReceived", ex);
+        }
     }
 
-    public void ToggleMute()
-    {
-        _muted = !_muted;
-    }
+    public void ToggleMute() => _muted = !_muted;
 
     public void Stop()
     {
+        if (!_running && _waveOut == null) return;
         _running = false;
         StopVideo();
         StopScreenShare();
@@ -252,10 +333,18 @@ public class VoipService : IDisposable
         _waveOut?.Dispose();
         _waveOut = null;
 
-        _playBuffer = null;
+        lock (_audioLock)
+        {
+            _mixer?.RemoveAllMixerInputs();
+            _mixer = null;
+            _audioDecoders.Clear();
+            _audioBuffers.Clear();
+        }
+
+        foreach (var kv in _videoDecoders) kv.Value?.Dispose();
+        _videoDecoders.Clear();
+
         _encoder = null;
-        _decoder = null;
-        _videoDecoder?.Dispose(); _videoDecoder = null;
         _videoEncoder?.Dispose(); _videoEncoder = null;
         _screenEncoder?.Dispose(); _screenEncoder = null;
         _cameraBmp?.Dispose(); _cameraBmp = null;
@@ -265,7 +354,7 @@ public class VoipService : IDisposable
         OnCallEnded?.Invoke();
     }
 
-    // --- Video ---
+    // --- Video (camera) ---
 
     public void StartVideo()
     {
@@ -282,7 +371,7 @@ public class VoipService : IDisposable
         _cameraEndPoint.OnVideoSourceRawSample += OnCameraFrame;
         _ = _cameraEndPoint.StartVideo();
         _videoActive = true;
-        AppLogger.Log($"[Voip] Video started (H.264)");
+        AppLogger.Log("[Voip] Video started (H.264)");
     }
 
     public void StopVideo()
@@ -291,7 +380,9 @@ public class VoipService : IDisposable
         _videoActive = false;
         try { _cameraEndPoint?.CloseVideo(); } catch { }
         _cameraEndPoint = null;
+        _videoEncoder?.Dispose();
         _videoEncoder = null;
+        _ = SendStreamStopped(KindCamera);
         AppLogger.Log("[Voip] Video stopped");
     }
 
@@ -309,7 +400,7 @@ public class VoipService : IDisposable
         var c = Interlocked.Increment(ref _localFrameCount);
         if (c <= 2) return; // Skip first frames (may be green/uninitialized)
 
-        // Show local preview (every other frame to reduce UI load)
+        // Local preview (every other frame to reduce UI load)
         if (c % 2 == 0)
         {
             if (pixelFormat == VideoPixelFormatsEnum.Bgr)
@@ -325,7 +416,6 @@ public class VoipService : IDisposable
             }
         }
 
-        // Encode and send
         if (!_videoActive) return;
         if (pixelFormat != VideoPixelFormatsEnum.Bgr) return;
         if (_videoSending) return;
@@ -339,8 +429,9 @@ public class VoipService : IDisposable
         {
             var ec = Interlocked.Increment(ref _encodedFrameCount);
 
-            // Try H.264 encoder, fallback to JPEG
             byte[]? encoded = null;
+            byte type = TypeJpeg;
+
             if (_videoEncoder == null)
             {
                 try
@@ -362,16 +453,27 @@ public class VoipService : IDisposable
             }
 
             if (_videoEncoder != null)
-                encoded = _videoEncoder.EncodeBgr(sample, width, height);
+            {
+                var h264 = _videoEncoder.EncodeBgr(sample, width, height);
+                if (h264 != null && h264.Length > 1)
+                {
+                    // h264[0] is keyframe flag (0=key,1=delta) from the encoder
+                    type = h264[0] == 0 ? TypeKeyframe : TypeDelta;
+                    encoded = new byte[h264.Length - 1];
+                    Buffer.BlockCopy(h264, 1, encoded, 0, encoded.Length);
+                }
+            }
 
-            // Fallback to JPEG if H.264 failed
-            if (encoded == null || encoded.Length <= 1)
+            if (encoded == null)
+            {
                 encoded = EncodeBgrToJpeg(sample, width, height, _jpegQuality);
+                type = TypeJpeg;
+            }
 
-            if (encoded != null && encoded.Length > 1)
+            if (encoded != null && encoded.Length > 0)
             {
                 _videoSending = true;
-                _ = SendMediaAsync(encoded).ContinueWith(t =>
+                _ = SendMediaAsync(KindCamera, type, encoded).ContinueWith(t =>
                 {
                     _videoSending = false;
                     AdaptBitrate(now);
@@ -411,12 +513,7 @@ public class VoipService : IDisposable
         }
     }
 
-    private void OnCameraEncoded(uint durationRtp, byte[] encoded)
-    {
-    }
-
-    // --- Screen Share ---
-
+    // --- Screen share ---
     private int _screenMaxWidth = 1280;
     private int _screenMaxHeight = 720;
     private int _screenFps = 30;
@@ -428,7 +525,6 @@ public class VoipService : IDisposable
         _screenMaxHeight = maxHeight;
         _screenFps = fps;
         _screenCapture = new ScreenCaptureService();
-
         _screenCapture.OnFrameCaptured += OnScreenFrame;
         var started = await _screenCapture.StartCaptureAsync(hwnd);
         if (started)
@@ -452,7 +548,9 @@ public class VoipService : IDisposable
         try { _screenCapture?.StopCapture(); } catch { }
         try { _screenCapture?.Dispose(); } catch { }
         _screenCapture = null;
+        _screenEncoder?.Dispose();
         _screenEncoder = null;
+        _ = SendStreamStopped(KindScreen);
         AppLogger.Log("[Voip] Screen share stopped");
     }
 
@@ -461,7 +559,8 @@ public class VoipService : IDisposable
     private void OnScreenFrame(byte[] bgra, int width, int height)
     {
         if (!_screenSharing) return;
-        if (width < 128 || height < 128) return; // Too small for H.264
+        if (width < 128 || height < 128) return;
+        if (_screenSending) return;
         var now = DateTime.UtcNow;
         int intervalMs = 1000 / _screenFps;
         if ((now - _lastScreenSend).TotalMilliseconds < intervalMs) return;
@@ -472,7 +571,6 @@ public class VoipService : IDisposable
             int encWidth = width;
             int encHeight = height;
 
-            // Always cap at 1080p for encoding - receiver can't handle 4K decode fast enough
             int maxW = _screenMaxWidth > 0 ? Math.Min(_screenMaxWidth, 1920) : 1920;
             int maxH = _screenMaxHeight > 0 ? Math.Min(_screenMaxHeight, 1080) : 1080;
 
@@ -487,7 +585,6 @@ public class VoipService : IDisposable
             }
             else
             {
-                // Ensure even dimensions
                 encWidth -= encWidth % 2;
                 encHeight -= encHeight % 2;
                 if (encWidth != width || encHeight != height)
@@ -495,11 +592,10 @@ public class VoipService : IDisposable
             }
 
             var c = Interlocked.Increment(ref _screenFrameCount);
-            if (c <= 3 || c % 50 == 0)
-                AppLogger.Log($"[Voip] ScreenEncode #{c} {encWidth}x{encHeight}");
 
-            // Try H.264, fallback to JPEG
             byte[]? encoded = null;
+            byte type = TypeJpeg;
+
             if (_screenEncoder == null)
             {
                 try
@@ -520,17 +616,28 @@ public class VoipService : IDisposable
             }
 
             if (_screenEncoder != null)
-                encoded = _screenEncoder.EncodeBgra(bgra, encWidth, encHeight);
+            {
+                var h264 = _screenEncoder.EncodeBgra(bgra, encWidth, encHeight);
+                if (h264 != null && h264.Length > 1)
+                {
+                    type = h264[0] == 0 ? TypeKeyframe : TypeDelta;
+                    encoded = new byte[h264.Length - 1];
+                    Buffer.BlockCopy(h264, 1, encoded, 0, encoded.Length);
+                }
+            }
 
-            if (encoded == null || encoded.Length <= 1)
+            if (encoded == null)
+            {
                 encoded = EncodeBgraToJpeg(bgra, encWidth, encHeight, 25);
+                type = TypeJpeg;
+            }
 
-            if (encoded != null && encoded.Length > 1)
+            if (encoded != null && encoded.Length > 0)
             {
                 if (c <= 3 || c % 50 == 0)
-                    AppLogger.Log($"[Voip] ScreenSend #{c} size={encoded.Length}");
+                    AppLogger.Log($"[Voip] ScreenSend #{c} {encWidth}x{encHeight} size={encoded.Length}");
                 _screenSending = true;
-                _ = SendMediaAsync(encoded).ContinueWith(_ => _screenSending = false);
+                _ = SendMediaAsync(KindScreen, type, encoded).ContinueWith(_ => _screenSending = false);
             }
         }
         catch (Exception ex)
@@ -540,24 +647,24 @@ public class VoipService : IDisposable
         }
     }
 
-    private async Task SendMediaAsync(byte[] data)
+    // --- Send helpers ---
+
+    private async Task SendMediaAsync(byte kind, byte type, byte[] payload)
     {
-        if (_mediaWs?.State == WebSocketState.Open)
-        {
-            await _mediaWs.SendAsync(data, WebSocketMessageType.Binary, true, CancellationToken.None);
-        }
+        if (_mediaWs?.State != WebSocketState.Open) return;
+        var packet = new byte[2 + payload.Length];
+        packet[0] = kind;
+        packet[1] = type;
+        Buffer.BlockCopy(payload, 0, packet, 2, payload.Length);
+        try { await _mediaWs.SendAsync(packet, WebSocketMessageType.Binary, true, CancellationToken.None); }
+        catch { }
     }
 
-    private void OnVideoReceived(byte[] jpegData)
+    private async Task SendStreamStopped(byte kind)
     {
-        if (!_running) return;
-        OnRemoteVideoFrame?.Invoke(jpegData, 0, 0);
-    }
-
-    private void OnScreenReceived(byte[] jpegData)
-    {
-        if (!_running) return;
-        OnRemoteVideoFrame?.Invoke(jpegData, 0, 0);
+        if (_mediaWs?.State != WebSocketState.Open) return;
+        try { await _mediaWs.SendAsync(new byte[] { kind, TypeStopped }, WebSocketMessageType.Binary, true, CancellationToken.None); }
+        catch { }
     }
 
     private static byte[] ScaleBgra(byte[] src, int srcW, int srcH, int dstW, int dstH)

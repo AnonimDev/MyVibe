@@ -746,8 +746,10 @@ public partial class MainPage : ContentPage
         await _chatService.JoinVoiceChannelAsync(_currentChannelId.Value);
 
         var voip = new VoipService(_chatService, _authService.BaseUrl, _authService.Username!);
-        var title = $"{ChatTitle.Text} (ID: {_currentChannelId.Value})";
-        var callPage = new Pages.CallPage(_chatService, voip, _soundService, title);
+        var title = ChatTitle.Text;
+        // calling:false -> CallPage starts media immediately (voice channels have no ringing handshake).
+        var callPage = new Pages.CallPage(_chatService, voip, _soundService, title,
+            calling: false, voiceChannelId: _currentChannelId.Value);
         var newWindow = new Window(new NavigationPage(callPage));
         Application.Current!.OpenWindow(newWindow);
         AppLogger.Log("[MainPage] Voice channel joined, call window opened");

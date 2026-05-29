@@ -9,46 +9,37 @@ public partial class CallPage : ContentPage
     private readonly VoipService _voipService;
     private readonly SoundService _soundService;
     private readonly string _peerUsername;
+    private readonly int? _voiceChannelId;
     private DateTime _callStart;
     private IDispatcherTimer? _timer;
-    private DateTime _lastRemoteRender;
+    private IDispatcherTimer? _reaperTimer;
     private bool _disposed;
 
-    public CallPage(ChatService chatService, VoipService voipService, SoundService soundService, string peerUsername, bool calling = false)
+    // One tile per stream id ("sender:kind"); "local" is our own preview.
+    private const string LocalStreamId = "local";
+    private readonly Dictionary<string, VideoTile> _tiles = new();
+
+    public CallPage(ChatService chatService, VoipService voipService, SoundService soundService,
+                    string peerUsername, bool calling = false, int? voiceChannelId = null)
     {
         InitializeComponent();
         _chatService = chatService;
         _voipService = voipService;
         _soundService = soundService;
         _peerUsername = peerUsername;
+        _voiceChannelId = voiceChannelId;
 
         PeerLabel.Text = peerUsername;
-        CenterAvatar.Text = peerUsername.Length >= 2
-            ? peerUsername[..2].ToUpper()
-            : peerUsername.ToUpper();
 
         VideoPanel.IsVisible = true;
         ScreenSharePanel.IsVisible = true;
 
-        _chatService.CallEnded += () =>
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                _voipService.Stop();
-                EndAndGoBack();
-            });
+        _chatService.CallEnded += OnRemoteCallEnded;
+        _chatService.CallDeclined += OnRemoteCallDeclined;
 
-        _chatService.CallDeclined += () =>
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                _soundService.StopLooping();
-                _voipService.Stop();
-                EndAndGoBack();
-            });
-
-        _voipService.OnCallConnected += () =>
-            MainThread.BeginInvokeOnMainThread(OnConnected);
-
+        _voipService.OnCallConnected += () => MainThread.BeginInvokeOnMainThread(OnConnected);
         _voipService.OnRemoteVideoFrame += OnRemoteFrame;
+        _voipService.OnRemoteStreamRemoved += OnRemoteStreamRemoved;
         _voipService.OnLocalVideoFrame += OnLocalFrame;
 
         if (calling)
@@ -63,111 +54,146 @@ public partial class CallPage : ContentPage
         }
     }
 
-    private void OnCallAnswered(CallAnswer answer)
+    private void OnRemoteCallEnded() => MainThread.BeginInvokeOnMainThread(() =>
     {
-        MainThread.BeginInvokeOnMainThread(() =>
-        {
-            _soundService.StopLooping();
-            _chatService.CallAnswered -= OnCallAnswered;
-            _voipService.Start(_peerUsername);
-        });
-    }
+        _voipService.Stop();
+        EndAndGoBack();
+    });
 
-    private byte[]? _remoteBmpBuffer;
-    private int _remoteBmpWidth;
-    private int _remoteBmpHeight;
+    private void OnRemoteCallDeclined() => MainThread.BeginInvokeOnMainThread(() =>
+    {
+        _soundService.StopLooping();
+        _voipService.Stop();
+        EndAndGoBack();
+    });
 
-    private void OnRemoteFrame(byte[] data, int width, int height)
+    private void OnCallAnswered(CallAnswer answer) => MainThread.BeginInvokeOnMainThread(() =>
+    {
+        _soundService.StopLooping();
+        _chatService.CallAnswered -= OnCallAnswered;
+        _voipService.Start(_peerUsername);
+    });
+
+    // --- Remote frames ---
+
+    private void OnRemoteFrame(string streamId, string sender, int kind, byte[] data, int width, int height)
     {
         if (_disposed) return;
-        var now = DateTime.UtcNow;
-        if ((now - _lastRemoteRender).TotalMilliseconds < 33) return;
-        _lastRemoteRender = now;
 
-        byte[] displayData;
-        if (width > 0 && height > 0)
-        {
-            displayData = ConvertBgrToBmpFast(data, width, height);
-        }
-        else
-        {
-            displayData = data;
-        }
+        byte[] displayData = width > 0 && height > 0
+            ? ConvertBgrToBmp(data, width, height)
+            : data; // JPEG bytes display directly
 
         MainThread.BeginInvokeOnMainThread(() =>
         {
             if (_disposed) return;
+            var tile = GetOrCreateTile(streamId, TileLabel(sender, kind));
+            tile.LastFrame = DateTime.UtcNow; // liveness for the reaper
+
+            // Throttle actual rendering to ~30 fps per tile to protect the UI thread.
+            var now = DateTime.UtcNow;
+            if ((now - tile.LastRender).TotalMilliseconds < 33) return;
+            tile.LastRender = now;
             try
             {
-                RemoteVideoImage.Source = ImageSource.FromStream(() => new MemoryStream(displayData));
-                RemoteVideoImage.IsVisible = true;
-                AvatarFrame.IsVisible = false;
+                tile.Image.Source = ImageSource.FromStream(() => new MemoryStream(displayData));
+                tile.ShowVideo();
             }
             catch { }
         });
     }
 
-    private byte[] ConvertBgrToBmpFast(byte[] bgr, int width, int height)
-    {
-        int rowSize = ((width * 3 + 3) / 4) * 4;
-        int imageSize = rowSize * height;
-        int fileSize = 54 + imageSize;
+    private void OnRemoteStreamRemoved(string streamId) =>
+        MainThread.BeginInvokeOnMainThread(() => RemoveTile(streamId));
 
-        // Reuse buffer if same size
-        if (_remoteBmpBuffer == null || _remoteBmpWidth != width || _remoteBmpHeight != height)
-        {
-            _remoteBmpBuffer = new byte[fileSize];
-            _remoteBmpWidth = width;
-            _remoteBmpHeight = height;
-
-            _remoteBmpBuffer[0] = 0x42; _remoteBmpBuffer[1] = 0x4D;
-            BitConverter.GetBytes(fileSize).CopyTo(_remoteBmpBuffer, 2);
-            BitConverter.GetBytes(54).CopyTo(_remoteBmpBuffer, 10);
-            BitConverter.GetBytes(40).CopyTo(_remoteBmpBuffer, 14);
-            BitConverter.GetBytes(width).CopyTo(_remoteBmpBuffer, 18);
-            BitConverter.GetBytes(-height).CopyTo(_remoteBmpBuffer, 22);
-            _remoteBmpBuffer[26] = 1;
-            _remoteBmpBuffer[28] = 24;
-            BitConverter.GetBytes(imageSize).CopyTo(_remoteBmpBuffer, 34);
-        }
-
-        // Copy pixel data (fast path if stride == width*3)
-        if (rowSize == width * 3)
-        {
-            Buffer.BlockCopy(bgr, 0, _remoteBmpBuffer, 54, Math.Min(bgr.Length, imageSize));
-        }
-        else
-        {
-            int srcIdx = 0;
-            int dstIdx = 54;
-            int rowBytes = width * 3;
-            for (int y = 0; y < height; y++)
-            {
-                Buffer.BlockCopy(bgr, srcIdx, _remoteBmpBuffer, dstIdx, rowBytes);
-                srcIdx += rowBytes;
-                dstIdx += rowSize;
-            }
-        }
-
-        return _remoteBmpBuffer;
-    }
-
-    private void OnLocalFrame(byte[] rawData, int width, int height)
+    private void OnLocalFrame(byte[] bgr, int width, int height)
     {
         if (_disposed) return;
-
+        var bmp = ConvertBgrToBmp(bgr, width, height);
         MainThread.BeginInvokeOnMainThread(() =>
         {
             if (_disposed) return;
+            if (!_voipService.IsVideoActive) return;
+            var tile = GetOrCreateTile(LocalStreamId, "Вы");
+            tile.LastFrame = DateTime.UtcNow;
             try
             {
-                // Local preview is BGR - convert to BMP
-                var bmpData = ConvertBgrToBmp(rawData, width, height);
-                LocalVideoImage.Source = ImageSource.FromStream(() => new MemoryStream(bmpData));
-                LocalVideoFrame.IsVisible = true;
+                tile.Image.Source = ImageSource.FromStream(() => new MemoryStream(bmp));
+                tile.ShowVideo();
             }
             catch { }
         });
+    }
+
+    private static string TileLabel(string sender, int kind) =>
+        kind == VoipService.KindScreen ? $"{sender} (экран)" : sender;
+
+    // --- Tile management ---
+
+    private VideoTile GetOrCreateTile(string streamId, string label)
+    {
+        if (_tiles.TryGetValue(streamId, out var existing))
+        {
+            existing.SetLabel(label);
+            return existing;
+        }
+
+        var tile = new VideoTile(label);
+        _tiles[streamId] = tile;
+        VideoGrid.Children.Add(tile.Root);
+        ReflowGrid();
+        return tile;
+    }
+
+    private void RemoveTile(string streamId)
+    {
+        if (!_tiles.TryGetValue(streamId, out var tile)) return;
+        _tiles.Remove(streamId);
+        VideoGrid.Children.Remove(tile.Root);
+        ReflowGrid();
+    }
+
+    // Arrange tiles into the most square grid that fits the count.
+    private void ReflowGrid()
+    {
+        int n = _tiles.Count;
+        VideoGrid.RowDefinitions.Clear();
+        VideoGrid.ColumnDefinitions.Clear();
+
+        if (n == 0) return;
+
+        int cols = (int)Math.Ceiling(Math.Sqrt(n));
+        int rows = (int)Math.Ceiling(n / (double)cols);
+
+        for (int c = 0; c < cols; c++)
+            VideoGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+        for (int r = 0; r < rows; r++)
+            VideoGrid.RowDefinitions.Add(new RowDefinition(GridLength.Star));
+
+        int i = 0;
+        foreach (var tile in _tiles.Values)
+        {
+            Grid.SetColumn(tile.Root, i % cols);
+            Grid.SetRow(tile.Root, i / cols);
+            i++;
+        }
+    }
+
+    // Drop tiles that stopped sending frames (e.g. sender crashed without a
+    // clean "stopped" signal). The explicit stop path handles graceful cases.
+    private void StartReaper()
+    {
+        _reaperTimer = Dispatcher.CreateTimer();
+        _reaperTimer.Interval = TimeSpan.FromSeconds(2);
+        _reaperTimer.Tick += (_, _) =>
+        {
+            var cutoff = DateTime.UtcNow.AddSeconds(-6);
+            var stale = _tiles
+                .Where(kv => kv.Key != LocalStreamId && kv.Value.LastFrame < cutoff)
+                .Select(kv => kv.Key).ToList();
+            foreach (var id in stale) RemoveTile(id);
+        };
+        _reaperTimer.Start();
     }
 
     private static byte[] ConvertBgrToBmp(byte[] bgr, int width, int height)
@@ -189,12 +215,12 @@ public partial class CallPage : ContentPage
 
         int srcIdx = 0;
         int dstIdx = 54;
+        int rowBytes = width * 3;
         for (int y = 0; y < height; y++)
         {
-            int rowBytes = Math.Min(width * 3, bgr.Length - srcIdx);
-            if (rowBytes > 0)
-                Buffer.BlockCopy(bgr, srcIdx, bmp, dstIdx, rowBytes);
-            srcIdx += width * 3;
+            int copy = Math.Min(rowBytes, bgr.Length - srcIdx);
+            if (copy > 0) Buffer.BlockCopy(bgr, srcIdx, bmp, dstIdx, copy);
+            srcIdx += rowBytes;
             dstIdx += rowSize;
         }
         return bmp;
@@ -208,13 +234,13 @@ public partial class CallPage : ContentPage
 
         _timer = Dispatcher.CreateTimer();
         _timer.Interval = TimeSpan.FromSeconds(1);
-        _timer.Tick += (s, e) =>
-        {
-            var elapsed = DateTime.Now - _callStart;
-            TimerLabel.Text = elapsed.ToString(@"mm\:ss");
-        };
+        _timer.Tick += (s, e) => TimerLabel.Text = (DateTime.Now - _callStart).ToString(@"mm\:ss");
         _timer.Start();
+
+        StartReaper();
     }
+
+    // --- Controls ---
 
     private void OnMuteClicked(object? sender, EventArgs e)
     {
@@ -243,7 +269,7 @@ public partial class CallPage : ContentPage
         {
             VideoBtn.BackgroundColor = Color.FromArgb("#16213E");
             VideoLabel.Text = "Камера выкл";
-            LocalVideoFrame.IsVisible = false;
+            RemoveTile(LocalStreamId);
         }
     }
 
@@ -257,14 +283,10 @@ public partial class CallPage : ContentPage
         }
         else
         {
-            var resolution = await DisplayActionSheet(
-                "Разрешение", "Отмена", null,
-                "720p", "1080p", "1440p", "Оригинал");
+            var resolution = await DisplayActionSheet("Разрешение", "Отмена", null, "720p", "1080p", "1440p", "Оригинал");
             if (resolution == null || resolution == "Отмена") return;
 
-            var fpsChoice = await DisplayActionSheet(
-                "FPS", "Отмена", null,
-                "60", "30", "15");
+            var fpsChoice = await DisplayActionSheet("FPS", "Отмена", null, "60", "30", "15");
             if (fpsChoice == null || fpsChoice == "Отмена") return;
 
             int maxWidth = 1280, maxHeight = 720;
@@ -291,8 +313,13 @@ public partial class CallPage : ContentPage
     private async void OnHangupClicked(object? sender, EventArgs e)
     {
         _voipService.Stop();
-        await _chatService.EndCallAsync(_peerUsername);
-        await _chatService.EndVoipCallAsync();
+        if (_voiceChannelId.HasValue)
+            await _chatService.LeaveVoiceChannelAsync(_voiceChannelId.Value);
+        else
+        {
+            await _chatService.EndCallAsync(_peerUsername);
+            await _chatService.EndVoipCallAsync();
+        }
         EndAndGoBack();
     }
 
@@ -320,17 +347,24 @@ public partial class CallPage : ContentPage
 
     private void EndAndGoBack()
     {
+        if (_disposed) return;
         _disposed = true;
         _timer?.Stop();
+        _reaperTimer?.Stop();
+
+        _chatService.CallEnded -= OnRemoteCallEnded;
+        _chatService.CallDeclined -= OnRemoteCallDeclined;
+        _chatService.CallAnswered -= OnCallAnswered;
+        _voipService.OnRemoteVideoFrame -= OnRemoteFrame;
+        _voipService.OnRemoteStreamRemoved -= OnRemoteStreamRemoved;
+        _voipService.OnLocalVideoFrame -= OnLocalFrame;
 
         try
         {
             var currentWindow = Application.Current?.Windows
                 .FirstOrDefault(w => w.Page is NavigationPage nav && nav.CurrentPage == this);
             if (currentWindow != null && Application.Current!.Windows.Count > 1)
-            {
                 Application.Current.CloseWindow(currentWindow);
-            }
         }
         catch (Exception ex)
         {

@@ -168,7 +168,7 @@ public class ChatHub : Hub
         if (_callPeers.TryGetValue(sender, out var target) &&
             OnlineUsers.TryGetValue(target, out var targetConnectionId))
         {
-            await Clients.Client(targetConnectionId).SendAsync("AudioData", opusData);
+            await Clients.Client(targetConnectionId).SendAsync("AudioData", sender, opusData);
             return;
         }
 
@@ -183,7 +183,7 @@ public class ChatHub : Hub
             {
                 if (member == sender) continue;
                 if (OnlineUsers.TryGetValue(member, out var connId))
-                    await Clients.Client(connId).SendAsync("AudioData", opusData);
+                    await Clients.Client(connId).SendAsync("AudioData", sender, opusData);
             }
             break;
         }
