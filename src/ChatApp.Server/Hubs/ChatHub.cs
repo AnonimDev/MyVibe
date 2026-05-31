@@ -258,19 +258,21 @@ public class ChatHub : Hub
         return peer;
     }
 
+    public static string? GetConnectionId(string username)
+    {
+        OnlineUsers.TryGetValue(username, out var connId);
+        return connId;
+    }
+
     // --- Presence ---
 
     public override async Task OnConnectedAsync()
     {
         var user = Context.User?.Identity?.Name ?? "Unknown";
 
-        if (OnlineUsers.ContainsKey(user))
-        {
-            await Clients.Caller.SendAsync("AlreadyLoggedIn");
-            Context.Abort();
-            return;
-        }
-
+        // A transient drop (e.g. keepalive stall while screen sharing) can trigger
+        // a reconnect before the old connection's OnDisconnectedAsync runs. Replace
+        // the stale connection id instead of aborting, so the user isn't kicked out.
         OnlineUsers[user] = Context.ConnectionId;
         await Clients.All.SendAsync("UserOnline", user);
         await Clients.Caller.SendAsync("OnlineUsers", OnlineUsers.Keys.ToList());
@@ -280,7 +282,17 @@ public class ChatHub : Hub
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         var user = Context.User?.Identity?.Name ?? "Unknown";
-        OnlineUsers.TryRemove(user, out _);
+        // Only clear presence if this is still the current connection. A stale
+        // disconnect arriving after a reconnect must not wipe the new connection.
+        if (OnlineUsers.TryGetValue(user, out var current) && current == Context.ConnectionId)
+            OnlineUsers.TryRemove(user, out _);
+        else
+        {
+            // This disconnect belongs to a superseded connection; leave voice rooms
+            // and presence untouched.
+            await base.OnDisconnectedAsync(exception);
+            return;
+        }
 
         // Leave all voice channels
         foreach (var (channelId, users) in _voiceChannels)

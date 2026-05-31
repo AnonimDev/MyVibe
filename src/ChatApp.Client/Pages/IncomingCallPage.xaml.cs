@@ -36,10 +36,17 @@ public partial class IncomingCallPage : ContentPage
 
         await Navigation.PopModalAsync();
 
-        var voip = new VoipService(_chatService, _chatService.ServerUrl!, _myUsername);
-        var callPage = new CallPage(_chatService, voip, _soundService, _offer.CallerUsername);
-        var newWindow = new Window(new NavigationPage(callPage));
-        Application.Current!.OpenWindow(newWindow);
+        var voip = new VoipService(_chatService, _chatService.ServerUrl!, _myUsername)
+        {
+            AudioInputDeviceIndex = MediaDeviceService.Shared.AudioInputDeviceIndex,
+            AudioOutputDeviceIndex = MediaDeviceService.Shared.AudioOutputDeviceIndex,
+            VideoDeviceName = MediaDeviceService.Shared.VideoDeviceName
+        };
+        // DM calls have no channel/sidebar context, so host the call in its own window.
+        var callView = new CallView(_chatService, voip, _soundService, _offer.CallerUsername);
+        var window = new Window(new NavigationPage(new CallPage(callView, _offer.CallerUsername)));
+        WindowChrome.Apply(window, _offer.CallerUsername);
+        Application.Current!.OpenWindow(window);
     }
 
     private async void OnDeclineClicked(object? sender, EventArgs e)

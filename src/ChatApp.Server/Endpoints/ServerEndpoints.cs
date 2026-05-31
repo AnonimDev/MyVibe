@@ -1,5 +1,7 @@
 using ChatApp.Server.Data;
 using ChatApp.Server.Data.Models;
+using ChatApp.Server.Hubs;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 namespace ChatApp.Server.Endpoints;
@@ -72,7 +74,7 @@ public static class ServerEndpoints
             var channels = await db.Channels
                 .Where(c => c.ServerId == serverId)
                 .OrderBy(c => c.Position)
-                .Select(c => new { c.Id, c.Name, c.Type, c.Position })
+                .Select(c => new { c.Id, c.Name, c.Type, c.Position, c.IconUrl })
                 .ToListAsync();
             return Results.Ok(channels);
         }).RequireAuthorization();
@@ -89,20 +91,47 @@ public static class ServerEndpoints
             return Results.Ok(members);
         }).RequireAuthorization();
 
-        app.MapGet("/api/channels/{channelId}/messages", async (int channelId, AppDbContext db) =>
+        app.MapGet("/api/channels/{channelId}/messages", async (int channelId, AppDbContext db, long? before) =>
         {
-            var messages = await db.Messages
-                .Where(m => m.ChannelId == channelId)
-                .OrderByDescending(m => m.CreatedAt)
-                .Take(100)
-                .OrderBy(m => m.CreatedAt)
+            var query = db.Messages.Where(m => m.ChannelId == channelId);
+            if (before.HasValue) query = query.Where(m => m.Id < before.Value);
+
+            var messages = await query
+                .OrderByDescending(m => m.Id)
+                .Take(30)
+                .OrderBy(m => m.Id)
                 .Select(m => new { m.Id, m.Username, m.Text, m.CreatedAt, m.IsEdited, m.IsPinned, m.ReplyToId })
                 .ToListAsync();
             return Results.Ok(messages);
         }).RequireAuthorization();
 
+        // DM history between the caller and another user (both directions).
+        app.MapGet("/api/dm/{peer}", async (string peer, HttpContext ctx, AppDbContext db, long? before) =>
+        {
+            var username = ctx.User?.Identity?.Name;
+            var me = await db.Users.FirstOrDefaultAsync(u => u.Username == username);
+            var other = await db.Users.FirstOrDefaultAsync(u => u.Username == peer);
+            if (me == null || other == null) return Results.Ok(new List<object>());
+
+            var query = db.DirectMessages
+                .Where(d => (d.SenderId == me.Id && d.RecipientId == other.Id)
+                         || (d.SenderId == other.Id && d.RecipientId == me.Id));
+            if (before.HasValue) query = query.Where(d => d.Id < before.Value);
+
+            var messages = await query
+                .OrderByDescending(d => d.Id)
+                .Take(30)
+                .OrderBy(d => d.Id)
+                .Join(db.Users, d => d.SenderId, u => u.Id, (d, u) => new
+                {
+                    d.Id, Sender = u.Username, d.Text, d.CreatedAt
+                })
+                .ToListAsync();
+            return Results.Ok(messages);
+        }).RequireAuthorization();
+
         // Create channel
-        app.MapPost("/api/servers/{serverId}/channels", async (int serverId, CreateChannelRequest req, AppDbContext db) =>
+        app.MapPost("/api/servers/{serverId}/channels", async (int serverId, CreateChannelRequest req, AppDbContext db, IHubContext<ChatHub> hub) =>
         {
             var position = await db.Channels.Where(c => c.ServerId == serverId).CountAsync();
             var channel = new Channel
@@ -114,6 +143,14 @@ public static class ServerEndpoints
             };
             db.Channels.Add(channel);
             await db.SaveChangesAsync();
+
+            // Tell every connected client so the new channel shows up live, not
+            // just for the creator after a manual refresh.
+            await hub.Clients.All.SendAsync("ChannelCreated", new
+            {
+                channel.Id, channel.ServerId, channel.Name, Type = (int)channel.Type, channel.Position
+            });
+
             return Results.Ok(new { channel.Id, channel.Name, channel.Type });
         }).RequireAuthorization();
 
@@ -160,6 +197,46 @@ public static class ServerEndpoints
             if (channel == null) return Results.NotFound();
             channel.Name = req.Name;
             await db.SaveChangesAsync();
+            return Results.Ok();
+        }).RequireAuthorization();
+
+        // Set channel icon (data URI, like user avatars)
+        app.MapPost("/api/channels/{channelId}/icon", async (int channelId, ChannelIconRequest req,
+            AppDbContext db, IHubContext<ChatHub> hub) =>
+        {
+            var channel = await db.Channels.FindAsync(channelId);
+            if (channel == null) return Results.NotFound();
+            channel.IconUrl = req.DataUri;
+            await db.SaveChangesAsync();
+
+            // Tell clients so the icon refreshes live for everyone in the server.
+            await hub.Clients.All.SendAsync("ChannelUpdated", new
+            {
+                channel.Id, channel.ServerId, channel.Name, Type = (int)channel.Type, channel.Position, channel.IconUrl
+            });
+            return Results.Ok();
+        }).RequireAuthorization();
+
+        // Set the server's own icon/avatar (data URI).
+        app.MapPost("/api/servers/{serverId}/icon", async (int serverId, ChannelIconRequest req,
+            HttpContext ctx, AppDbContext db, IHubContext<ChatHub> hub) =>
+        {
+            var username = ctx.User?.Identity?.Name;
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Username == username);
+            if (user == null) return Results.Unauthorized();
+
+            var server = await db.Servers.FindAsync(serverId);
+            if (server == null) return Results.NotFound();
+            // Only the owner may change the server avatar.
+            if (server.OwnerId != user.Id) return Results.Forbid();
+
+            server.IconUrl = req.DataUri;
+            await db.SaveChangesAsync();
+
+            await hub.Clients.All.SendAsync("ServerUpdated", new
+            {
+                server.Id, server.Name, server.IconUrl
+            });
             return Results.Ok();
         }).RequireAuthorization();
 
@@ -277,5 +354,6 @@ public record CreateServerRequest(string Name);
 public record JoinServerRequest(string InviteCode);
 public record CreateChannelRequest(string Name, int Type);
 public record RenameServerRequest(string Name);
+public record ChannelIconRequest(string DataUri);
 public record ReactionRequest(string Emoji);
 public record EditMessageRequest(string Text);

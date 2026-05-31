@@ -37,7 +37,24 @@
       "Bash(dotnet list *)",
       "Bash(curl -L -o ffmpeg71.zip \"https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-full_build-shared.zip\")",
       "Bash(curl *)",
-      "Bash(git -C C:/Chat_by_claude log --oneline -5)"
+      "Bash(git -C C:/Chat_by_claude log --oneline -5)",
+      "Bash(git add *)",
+      "Bash(git commit -q -m ' *)",
+      "Bash(tar -tzvf server.tar.gz)",
+      "Bash(grep -E \" \\\\./ChatApp.Server$\")",
+      "Bash(tar -czf publish/release/server.tar.gz -C publish/server-linux .)",
+      "Bash(ssh -o BatchMode=yes -o ConnectTimeout=10 -i ~/.ssh/id_ed25519 root@93.95.97.162 'echo CONNECT_OK_$\\(hostname\\)')",
+      "Bash(scp -i ~/.ssh/id_ed25519 -o ConnectTimeout=15 publish/release/server.tar.gz publish/release/app.zip publish/release/version.txt root@93.95.97.162:/root/)",
+      "Bash(echo \"=== exit $? ===\")",
+      "Bash(ssh -i ~/.ssh/id_ed25519 root@93.95.97.162 'ls -lh /root/server.tar.gz /root/app.zip /root/version.txt; echo \"--- version.txt content ---\"; cat /root/version.txt')",
+      "Bash(ssh *)",
+      "Bash(time scp -i '~/.ssh/id_ed25519' -o StrictHostKeyChecking=accept-new publish/release/version.txt publish/release/server.tar.gz publish/release/app.zip root@93.95.97.162:/root/)",
+      "Bash(scp -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=accept-new publish/release/version.txt publish/release/server.tar.gz publish/release/app.zip root@93.95.97.162:/root/)",
+      "WebFetch(domain:free-sound-effects.net)",
+      "Bash(echo \"EXIT=$?\")",
+      "Bash(scp -o ConnectTimeout=30 -o StrictHostKeyChecking=accept-new publish/release/server.tar.gz publish/release/app.zip publish/release/version.txt release.sh root@93.95.97.162:/root/)",
+      "Bash(echo \"SCP_EXIT=$?\")",
+      "Bash(git check-ignore *)"
     ]
   }
 }

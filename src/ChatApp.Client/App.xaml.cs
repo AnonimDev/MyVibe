@@ -26,6 +26,8 @@ public partial class App : Application
 
     protected override Window CreateWindow(IActivationState? activationState)
     {
-        return new Window(new NavigationPage(new LoginPage(_authService, _soundService)));
+        var window = new Window(new NavigationPage(new LoginPage(_authService, _soundService)));
+        WindowChrome.Apply(window, "MyVibe");
+        return window;
     }
 }

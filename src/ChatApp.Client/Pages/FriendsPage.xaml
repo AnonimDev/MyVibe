@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ChatApp.Client.Pages.FriendsPage"
+             BackgroundColor="#1E1F22"
+             NavigationPage.HasNavigationBar="False">
+    <Grid VerticalOptions="Center" HorizontalOptions="Center" WidthRequest="480" Padding="20">
+        <Frame BackgroundColor="#2B2D31" CornerRadius="8" Padding="0"
+               BorderColor="Transparent" HasShadow="False">
+            <Grid RowDefinitions="Auto,Auto,*,Auto" Padding="20" RowSpacing="14">
+
+                <!-- Header -->
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                    <Label Text="Друзья" FontSize="20" FontAttributes="Bold"
+                           TextColor="#F2F3F5" VerticalOptions="Center" />
+                    <Button Grid.Column="1" Text="✕" BackgroundColor="Transparent"
+                            TextColor="#B5BAC1" FontSize="16" Clicked="OnCloseClicked"
+                            WidthRequest="36" HeightRequest="36" Padding="0" />
+                </Grid>
+
+                <!-- Add friend -->
+                <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <Entry x:Name="AddEntry" Placeholder="Имя пользователя"
+                           BackgroundColor="#1E1F22" TextColor="#F2F3F5"
+                           PlaceholderColor="#6D6F78" FontSize="14" />
+                    <Button Grid.Column="1" Text="Добавить" BackgroundColor="#5865F2"
+                            TextColor="White" FontSize="13" CornerRadius="4"
+                            Padding="14,8" Clicked="OnAddClicked" />
+                </Grid>
+
+                <!-- Lists -->
+                <ScrollView Grid.Row="2" HeightRequest="360">
+                    <VerticalStackLayout Spacing="6">
+                        <Label x:Name="IncomingHeader" Text="ВХОДЯЩИЕ ЗАПРОСЫ" FontSize="11"
+                               FontAttributes="Bold" TextColor="#B5BAC1" IsVisible="False" />
+                        <VerticalStackLayout x:Name="IncomingPanel" Spacing="4" />
+
+                        <Label x:Name="OutgoingHeader" Text="ИСХОДЯЩИЕ ЗАПРОСЫ" FontSize="11"
+                               FontAttributes="Bold" TextColor="#B5BAC1" IsVisible="False"
+                               Margin="0,8,0,0" />
+                        <VerticalStackLayout x:Name="OutgoingPanel" Spacing="4" />
+
+                        <Label Text="ДРУЗЬЯ" FontSize="11" FontAttributes="Bold"
+                               TextColor="#B5BAC1" Margin="0,8,0,0" />
+                        <VerticalStackLayout x:Name="FriendsPanel" Spacing="4" />
+                        <Label x:Name="EmptyLabel" Text="У вас пока нет друзей"
+                               FontSize="13" TextColor="#6D6F78" IsVisible="False" />
+                    </VerticalStackLayout>
+                </ScrollView>
+
+                <Label x:Name="StatusLabel" Grid.Row="3" FontSize="12"
+                       TextColor="#ED4245" IsVisible="False" />
+            </Grid>
+        </Frame>
+    </Grid>
+</ContentPage>

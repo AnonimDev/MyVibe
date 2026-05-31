@@ -5,7 +5,13 @@
              x:Name="ThisPage"
              BackgroundColor="{StaticResource ChatArea}"
              NavigationPage.HasNavigationBar="False">
-    <Grid ColumnDefinitions="72,240,*,240">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="72" />
+            <ColumnDefinition Width="240" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition x:Name="MembersColumn" Width="240" />
+        </Grid.ColumnDefinitions>
 
         <!-- Server list (leftmost bar) -->
         <Grid Grid.Column="0" BackgroundColor="{StaticResource ServerList}" Padding="0,12">
@@ -22,7 +28,7 @@
                                BorderColor="Transparent"
                                BackgroundColor="{StaticResource AccentColor}"
                                HorizontalOptions="Center">
-                            <Label Text="DM" FontSize="14" FontAttributes="Bold" TextColor="White"
+                            <Label Text="ЛС" FontSize="14" FontAttributes="Bold" TextColor="White"
                                    HorizontalOptions="Center" VerticalOptions="Center" />
                             <Frame.GestureRecognizers>
                                 <TapGestureRecognizer Tapped="OnDmClicked" />
@@ -53,7 +59,7 @@
 
         <!-- Channel list + members -->
         <Grid Grid.Column="1" BackgroundColor="{StaticResource ChannelList}"
-              RowDefinitions="Auto,Auto,*,Auto">
+              RowDefinitions="Auto,Auto,*,Auto,Auto">
 
             <!-- Server banner (clickable for settings) -->
             <Grid Grid.Row="0" Padding="0" HeightRequest="48"
@@ -86,15 +92,39 @@
                 </VerticalStackLayout>
             </ScrollView>
 
+            <!-- Voice connection status bar (shown while a call is active) -->
+            <Grid x:Name="VoiceStatusBar" Grid.Row="3" IsVisible="False"
+                  ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" Padding="8,6"
+                  BackgroundColor="#1A1B1E">
+                <VerticalStackLayout Grid.Column="0" VerticalOptions="Center">
+                    <Label Text="🟢 Голос подключён" FontSize="12" FontAttributes="Bold"
+                           TextColor="{StaticResource OnlineGreen}" />
+                    <Label x:Name="VoiceStatusChannel" FontSize="11"
+                           TextColor="{StaticResource TextSecondary}"
+                           LineBreakMode="TailTruncation" />
+                </VerticalStackLayout>
+                <Button Grid.Column="1" x:Name="VoiceReturnBtn" Text="↗" FontSize="16"
+                        BackgroundColor="Transparent" TextColor="{StaticResource TextSecondary}"
+                        WidthRequest="32" HeightRequest="32" Padding="0" CornerRadius="4"
+                        Clicked="OnReturnToCallClicked" />
+                <Button Grid.Column="2" x:Name="VoiceDisconnectBtn" Text="📵" FontSize="16"
+                        BackgroundColor="Transparent" TextColor="#ED4245"
+                        WidthRequest="32" HeightRequest="32" Padding="0" CornerRadius="4"
+                        Clicked="OnDisconnectCallClicked" />
+            </Grid>
+
             <!-- User panel (bottom) -->
-            <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4" Padding="8"
+            <Grid Grid.Row="4" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4" Padding="8"
                   BackgroundColor="{StaticResource ServerList}" HeightRequest="52">
                 <Grid WidthRequest="32" HeightRequest="32">
                     <Frame WidthRequest="32" HeightRequest="32" CornerRadius="16"
                            Padding="0" BackgroundColor="{StaticResource AccentColor}"
-                           BorderColor="Transparent" HasShadow="False">
-                        <Label x:Name="UserAvatarLabel" FontSize="12" FontAttributes="Bold"
-                               TextColor="White" HorizontalOptions="Center" VerticalOptions="Center" />
+                           BorderColor="Transparent" HasShadow="False" IsClippedToBounds="True">
+                        <Grid>
+                            <Label x:Name="UserAvatarLabel" FontSize="12" FontAttributes="Bold"
+                                   TextColor="White" HorizontalOptions="Center" VerticalOptions="Center" />
+                            <Image x:Name="UserAvatarImage" Aspect="AspectFill" IsVisible="False" />
+                        </Grid>
                     </Frame>
                     <Frame WidthRequest="12" HeightRequest="12" CornerRadius="6"
                            Padding="0" BackgroundColor="{StaticResource OnlineGreen}"
@@ -107,14 +137,28 @@
                     <Label x:Name="UserStatusLabel" Text="В сети" FontSize="11"
                            TextColor="{StaticResource TextSecondary}" />
                 </VerticalStackLayout>
-                <Button Grid.Column="2" x:Name="MuteBtn" Text="🎤" FontSize="14"
-                        BackgroundColor="Transparent" TextColor="{StaticResource TextSecondary}"
-                        WidthRequest="32" HeightRequest="32" Padding="0" CornerRadius="4"
-                        Clicked="OnMuteToggleClicked" />
-                <Button Grid.Column="3" x:Name="DeafenBtn" Text="🎧" FontSize="14"
-                        BackgroundColor="Transparent" TextColor="{StaticResource TextSecondary}"
-                        WidthRequest="32" HeightRequest="32" Padding="0" CornerRadius="4"
-                        Clicked="OnDeafenToggleClicked" />
+                <Grid Grid.Column="2" x:Name="MuteBtn" WidthRequest="34" HeightRequest="34">
+                    <Label x:Name="MuteIcon" Text="🎤" FontSize="15"
+                           TextColor="{StaticResource TextSecondary}"
+                           HorizontalOptions="Center" VerticalOptions="Center" />
+                    <BoxView x:Name="MuteSlash" IsVisible="False" Color="#ED4245"
+                             HeightRequest="2.5" WidthRequest="26" CornerRadius="2"
+                             Rotation="-45" HorizontalOptions="Center" VerticalOptions="Center" />
+                    <Grid.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnMuteToggleClicked" />
+                    </Grid.GestureRecognizers>
+                </Grid>
+                <Grid Grid.Column="3" x:Name="DeafenBtn" WidthRequest="34" HeightRequest="34">
+                    <Label x:Name="DeafenIcon" Text="🎧" FontSize="15"
+                           TextColor="{StaticResource TextSecondary}"
+                           HorizontalOptions="Center" VerticalOptions="Center" />
+                    <BoxView x:Name="DeafenSlash" IsVisible="False" Color="#ED4245"
+                             HeightRequest="2.5" WidthRequest="26" CornerRadius="2"
+                             Rotation="-45" HorizontalOptions="Center" VerticalOptions="Center" />
+                    <Grid.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnDeafenToggleClicked" />
+                    </Grid.GestureRecognizers>
+                </Grid>
                 <Label Grid.Column="4" Text="⚙" FontSize="18"
                        TextColor="{StaticResource TextSecondary}" VerticalOptions="Center"
                        Padding="6,0">
@@ -128,6 +172,11 @@
         <!-- Chat area -->
         <Grid Grid.Column="2" RowDefinitions="Auto,*,Auto">
 
+            <!-- Embedded call overlay (covers the chat content rows, sidebars stay visible) -->
+            <ContentView x:Name="CallHost" Grid.Row="0" Grid.RowSpan="3"
+                         IsVisible="False" BackgroundColor="#0D0D1A"
+                         ZIndex="10" />
+
             <!-- Chat header -->
             <Grid Grid.Row="0" Padding="16,12" BackgroundColor="{StaticResource ChatArea}"
                   ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8" HeightRequest="48">
@@ -135,17 +184,17 @@
                        FontAttributes="Bold" TextColor="{StaticResource TextPrimary}"
                        VerticalOptions="Center" />
                 <Button x:Name="PinnedBtn" Grid.Column="2" Text="📌"
-                        BackgroundColor="Transparent" TextColor="{StaticResource TextSecondary}"
+                        Style="{StaticResource IconButton}"
                         FontSize="16" IsVisible="False" Clicked="OnShowPinnedClicked"
-                        WidthRequest="36" HeightRequest="36" Padding="0" />
+                        WidthRequest="36" HeightRequest="36" />
                 <Button x:Name="SearchBtn" Grid.Column="3" Text="🔍"
-                        BackgroundColor="Transparent" TextColor="{StaticResource TextSecondary}"
+                        Style="{StaticResource IconButton}"
                         FontSize="16" IsVisible="False" Clicked="OnSearchClicked"
-                        WidthRequest="36" HeightRequest="36" Padding="0" />
+                        WidthRequest="36" HeightRequest="36" />
                 <Button x:Name="CallBtn" Grid.Column="4" Text="📞"
-                        BackgroundColor="Transparent" TextColor="{StaticResource TextSecondary}"
+                        Style="{StaticResource IconButton}"
                         FontSize="20" IsVisible="False" Clicked="OnCallClicked"
-                        WidthRequest="36" HeightRequest="36" Padding="0" />
+                        WidthRequest="36" HeightRequest="36" />
             </Grid>
 
             <BoxView Grid.Row="0" HeightRequest="1" Color="#1F2125"
@@ -166,23 +215,41 @@
             </Grid>
 
             <!-- Messages -->
-            <CollectionView x:Name="MessagesView" Grid.Row="1" Margin="16,8">
+            <CollectionView x:Name="MessagesView" Grid.Row="1" Margin="16,8"
+                            ItemsUpdatingScrollMode="KeepScrollOffset"
+                            Scrolled="OnMessagesScrolled">
                 <CollectionView.ItemTemplate>
                     <DataTemplate>
                         <Grid Padding="4,6" ColumnDefinitions="40,*" ColumnSpacing="12"
                               BackgroundColor="{Binding BackgroundColor}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal">
+                                        <VisualState.Setters>
+                                            <Setter Property="BackgroundColor" Value="{Binding BackgroundColor}" />
+                                            <Setter TargetName="MsgActions" Property="Opacity" Value="0" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Property="BackgroundColor" Value="{Binding HoverColor}" />
+                                            <Setter TargetName="MsgActions" Property="Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
                             <Grid.GestureRecognizers>
                                 <TapGestureRecognizer NumberOfTapsRequired="2"
                                     Tapped="OnMessageGridDoubleTapped" />
                             </Grid.GestureRecognizers>
                             <FlyoutBase.ContextFlyout>
                                 <MenuFlyout>
-                                    <MenuFlyoutItem Text="↩️ Ответить" Clicked="OnReplyClicked" />
-                                    <MenuFlyoutItem Text="👍 Реакция" Clicked="OnReactClicked" />
-                                    <MenuFlyoutItem Text="✏️ Редактировать" Clicked="OnEditClicked" />
-                                    <MenuFlyoutItem Text="📌 Закрепить" Clicked="OnPinClicked" />
-                                    <MenuFlyoutItem Text="📋 Копировать" Clicked="OnCopyClicked" />
-                                    <MenuFlyoutItem Text="🗑 Удалить" Clicked="OnDeleteMessageClicked" />
+                                    <MenuFlyoutItem Text="↩️ Ответить" Clicked="OnReplyClicked" CommandParameter="{Binding}" />
+                                    <MenuFlyoutItem Text="👍 Реакция" Clicked="OnReactClicked" CommandParameter="{Binding}" />
+                                    <MenuFlyoutItem Text="✏️ Редактировать" Clicked="OnEditClicked" CommandParameter="{Binding}" />
+                                    <MenuFlyoutItem Text="📌 Закрепить" Clicked="OnPinClicked" CommandParameter="{Binding}" />
+                                    <MenuFlyoutItem Text="📋 Копировать" Clicked="OnCopyClicked" CommandParameter="{Binding}" />
+                                    <MenuFlyoutItem Text="🗑 Удалить" Clicked="OnDeleteMessageClicked" CommandParameter="{Binding}" />
                                 </MenuFlyout>
                             </FlyoutBase.ContextFlyout>
                             <Frame WidthRequest="36" HeightRequest="36" CornerRadius="18"
@@ -194,11 +261,23 @@
                                        HorizontalOptions="Center" VerticalOptions="Center" />
                             </Frame>
                             <VerticalStackLayout Grid.Column="1" Spacing="2">
-                                <!-- Reply reference -->
-                                <Label Text="{Binding ReplyText}" FontSize="11"
-                                       TextColor="{StaticResource TextMuted}"
-                                       IsVisible="{Binding HasReply}"
-                                       LineBreakMode="TailTruncation" Margin="0,0,0,2" />
+                                <!-- Reply reference (quoted) -->
+                                <Grid IsVisible="{Binding HasReply}" Margin="0,0,0,3"
+                                      ColumnDefinitions="3,*" ColumnSpacing="6">
+                                    <BoxView Grid.Column="0" Color="{StaticResource AccentColor}"
+                                             WidthRequest="3" CornerRadius="2"
+                                             VerticalOptions="Fill" HorizontalOptions="Start" />
+                                    <Border Grid.Column="1" BackgroundColor="#1E1F22"
+                                            StrokeThickness="0" Padding="8,4"
+                                            HorizontalOptions="Start">
+                                        <Border.StrokeShape>
+                                            <RoundRectangle CornerRadius="0,6,0,6" />
+                                        </Border.StrokeShape>
+                                        <Label Text="{Binding ReplyText}" FontSize="12"
+                                               TextColor="{StaticResource TextSecondary}"
+                                               LineBreakMode="TailTruncation" />
+                                    </Border>
+                                </Grid>
                                 <HorizontalStackLayout Spacing="8">
                                     <Label Text="📌" FontSize="11" IsVisible="{Binding IsPinned}" VerticalOptions="Center" />
                                     <Label Text="{Binding Username}" FontSize="14"
@@ -255,6 +334,39 @@
                                            TextColor="{StaticResource TextPrimary}" />
                                 </Frame>
                             </VerticalStackLayout>
+
+                            <!-- Hover action toolbar (reliable Buttons; ContextFlyout is flaky in WinUI) -->
+                            <Border Grid.Column="1" x:Name="MsgActions"
+                                    HorizontalOptions="End" VerticalOptions="Start"
+                                    Margin="0,-4,4,0" Padding="2" Opacity="0"
+                                    BackgroundColor="#1E1F22"
+                                    StrokeThickness="1" Stroke="#3B3D44">
+                                <Border.StrokeShape>
+                                    <RoundRectangle CornerRadius="6" />
+                                </Border.StrokeShape>
+                                <HorizontalStackLayout Spacing="0">
+                                    <Button Text="↩️" FontSize="14" Padding="0"
+                                            WidthRequest="32" HeightRequest="30"
+                                            BackgroundColor="Transparent"
+                                            Clicked="OnReplyClicked" />
+                                    <Button Text="👍" FontSize="14" Padding="0"
+                                            WidthRequest="32" HeightRequest="30"
+                                            BackgroundColor="Transparent"
+                                            Clicked="OnReactClicked" />
+                                    <Button Text="✏️" FontSize="14" Padding="0"
+                                            WidthRequest="32" HeightRequest="30"
+                                            BackgroundColor="Transparent"
+                                            Clicked="OnEditClicked" />
+                                    <Button Text="📌" FontSize="14" Padding="0"
+                                            WidthRequest="32" HeightRequest="30"
+                                            BackgroundColor="Transparent"
+                                            Clicked="OnPinClicked" />
+                                    <Button Text="🗑" FontSize="14" Padding="0"
+                                            WidthRequest="32" HeightRequest="30"
+                                            BackgroundColor="Transparent"
+                                            Clicked="OnDeleteMessageClicked" />
+                                </HorizontalStackLayout>
+                            </Border>
                         </Grid>
                     </DataTemplate>
                 </CollectionView.ItemTemplate>
@@ -307,7 +419,7 @@
         </Grid>
 
         <!-- Members sidebar (right) -->
-        <Grid Grid.Column="3" BackgroundColor="{StaticResource ChannelList}"
+        <Grid x:Name="MembersSidebar" Grid.Column="3" BackgroundColor="{StaticResource ChannelList}"
               RowDefinitions="*">
             <ScrollView>
                 <VerticalStackLayout x:Name="MembersPanel" Padding="8,12" Spacing="2">

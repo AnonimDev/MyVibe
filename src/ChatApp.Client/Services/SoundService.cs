@@ -27,6 +27,16 @@ public class SoundService
         await PlayAsync("sent.wav");
     }
 
+    public async Task PlayJoinAsync()
+    {
+        await PlayAsync("join.wav");
+    }
+
+    public async Task PlayLeaveAsync()
+    {
+        await PlayAsync("leave.wav");
+    }
+
     public async Task StartLoopingAsync(string filename)
     {
         StopLooping();

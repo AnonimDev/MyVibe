@@ -29,7 +29,7 @@ public static class MauiProgram
 
         builder.Services.AddSingleton<AuthService>();
         builder.Services.AddTransient<ChatService>();
-        builder.Services.AddTransient<WebRtcService>();
+        builder.Services.AddSingleton(MediaDeviceService.Shared);
         builder.Services.AddSingleton(AudioManager.Current);
         builder.Services.AddSingleton<SoundService>();
 

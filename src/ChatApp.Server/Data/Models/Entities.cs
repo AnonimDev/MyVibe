@@ -44,6 +44,7 @@ public class Channel
     public string Name { get; set; } = string.Empty;
     public ChannelType Type { get; set; } = ChannelType.Text;
     public int Position { get; set; }
+    public string? IconUrl { get; set; }
 }
 
 public class Message
@@ -74,4 +75,15 @@ public class MessageReaction
     public long MessageId { get; set; }
     public int UserId { get; set; }
     public string Emoji { get; set; } = string.Empty;
+}
+
+// A directed friendship edge. A pending request is a single row (Status=pending);
+// accepting flips it to accepted. The pair (RequesterId, AddresseeId) is unique.
+public class Friendship
+{
+    public int Id { get; set; }
+    public int RequesterId { get; set; }
+    public int AddresseeId { get; set; }
+    public string Status { get; set; } = "pending"; // pending, accepted
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

@@ -1,13 +1,23 @@
+using Microsoft.Maui.Controls.Shapes;
+
 namespace ChatApp.Client.Pages;
 
 // A single participant tile in the call grid: video image with a name overlay,
-// plus an avatar placeholder shown until the first frame arrives.
+// plus an avatar placeholder shown until the first frame arrives. The outer Border
+// doubles as the active-speaker highlight.
 internal sealed class VideoTile
 {
-    public Grid Root { get; }
+    public Border Root { get; }
     public Image Image { get; }
     public DateTime LastFrame { get; set; } = DateTime.UtcNow;
     public DateTime LastRender { get; set; } = DateTime.MinValue;
+
+    // True once the stream was cleanly stopped (camera off). Such a tile shows the
+    // avatar and must survive the liveness reaper until the participant leaves.
+    public bool Stopped { get; set; }
+
+    // Raised when the tile is tapped, so the page can toggle focus (fullscreen) mode.
+    public event Action<VideoTile>? Tapped;
 
     private readonly Frame _avatarFrame;
     private readonly Label _avatarLabel;
@@ -45,13 +55,34 @@ internal sealed class VideoTile
             Margin = new Thickness(6)
         };
 
-        Root = new Grid
+        var inner = new Grid
         {
             BackgroundColor = Color.FromArgb("#16161F"),
             Children = { Image, _avatarFrame, _nameLabel }
         };
 
+        Root = new Border
+        {
+            Content = inner,
+            Padding = 0,
+            StrokeShape = new RoundRectangle { CornerRadius = 8 },
+            Stroke = Colors.Transparent,
+            StrokeThickness = 0,
+            BackgroundColor = Colors.Transparent
+        };
+
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (_, _) => Tapped?.Invoke(this);
+        Root.GestureRecognizers.Add(tap);
+
         SetLabel(label);
+    }
+
+    // Green glow border when this participant is speaking.
+    public void SetSpeaking(bool speaking)
+    {
+        Root.Stroke = speaking ? Color.FromArgb("#3BA55C") : Colors.Transparent;
+        Root.StrokeThickness = speaking ? 3 : 0;
     }
 
     public void SetLabel(string label)
@@ -67,5 +98,12 @@ internal sealed class VideoTile
             Image.IsVisible = true;
             _avatarFrame.IsVisible = false;
         }
+    }
+
+    public void ShowAvatar()
+    {
+        Image.IsVisible = false;
+        Image.Source = null;
+        _avatarFrame.IsVisible = true;
     }
 }

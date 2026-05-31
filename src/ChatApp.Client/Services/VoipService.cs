@@ -47,6 +47,19 @@ public class VoipService : IDisposable
     private readonly Dictionary<string, BufferedWaveProvider> _audioBuffers = new();
     private readonly object _audioLock = new();
 
+    // System-audio (loopback) capture, mixed into the outgoing mic stream while
+    // screen sharing so e.g. a shared YouTube tab is heard by the other party.
+    private WasapiLoopbackCapture? _loopbackCapture;
+    private BufferedWaveProvider? _loopbackBuffer;   // raw device-format samples
+    private ISampleProvider? _loopback16k;           // downmixed + resampled to call format
+    private float[]? _loopbackReadBuf;
+    private readonly object _loopbackLock = new();
+    public bool CaptureScreenAudio { get; set; } = true;
+    // Modest boost so shared media is audible without clipping. (Summing stereo at
+    // full volume + a 2x gain previously caused clipping that sounded "doubled".)
+    private const float LoopbackGain = 1.3f;
+    private long _loopbackBytesIn;
+
     // Per-(sender:kind) video decoders
     private readonly ConcurrentDictionary<string, HardwareDecoder?> _videoDecoders = new();
 
@@ -64,6 +77,11 @@ public class VoipService : IDisposable
 
     // Media WebSocket (binary, no SignalR overhead)
     private ClientWebSocket? _mediaWs;
+    // ClientWebSocket.SendAsync is not safe to call concurrently. Camera frames,
+    // screen frames and stop signals all share one socket, so serialize sends —
+    // otherwise overlapping sends throw and a "stream stopped" signal can be lost,
+    // leaving a frozen last frame on the receiver.
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
     private string? _mediaServerUrl;
     private string? _username;
 
@@ -97,10 +115,20 @@ public class VoipService : IDisposable
     // streamId = "sender:kind"; data is BGR (w,h>0) or JPEG (w==h==0)
     public event Action<string, string, int, byte[], int, int>? OnRemoteVideoFrame;
     public event Action<string>? OnRemoteStreamRemoved;
+
+    // Raised when a participant's speaking state changes. The string is the sender
+    // username ("" / Username for the local user); bool is whether they're speaking.
+    public event Action<string, bool>? OnSpeakingChanged;
+    private readonly Dictionary<string, bool> _speaking = new();
+    private readonly Dictionary<string, DateTime> _lastVoiceAt = new();
+    private const double SpeakingRmsThreshold = 600; // 16-bit PCM RMS
     public event Action<byte[], int, int>? OnLocalVideoFrame;
+    // Local screen-share preview (BGRA). Lets the sharer see their own screen tile.
+    public event Action<byte[], int, int>? OnLocalScreenFrame;
 
     public int AudioInputDeviceIndex { get; set; } = -1;
     public int AudioOutputDeviceIndex { get; set; } = -1;
+    public string? VideoDeviceName { get; set; }
 
     public VoipService(ChatService chatService, string serverUrl, string username)
     {
@@ -163,24 +191,38 @@ public class VoipService : IDisposable
 
     private async Task ReceiveMediaLoopAsync()
     {
-        var buffer = new byte[2 * 1024 * 1024];
+        var buffer = new byte[4 * 1024 * 1024];
         try
         {
             while (_running && _mediaWs?.State == WebSocketState.Open)
             {
-                var result = await _mediaWs.ReceiveAsync(buffer, CancellationToken.None);
-                if (result.MessageType == WebSocketMessageType.Close) break;
-                if (result.MessageType != WebSocketMessageType.Binary) continue;
-                if (result.Count < 3) continue;
+                // A single WebSocket message can span multiple ReceiveAsync reads.
+                // Large screen-share keyframes don't fit in one read, so accumulate
+                // until EndOfMessage — otherwise the H.264 payload is truncated and
+                // never decodes (camera frames are small enough to slip through).
+                int total = 0;
+                WebSocketReceiveResult result;
+                do
+                {
+                    int space = buffer.Length - total;
+                    if (space <= 0) break; // oversized message; drop it
+                    result = await _mediaWs.ReceiveAsync(
+                        new ArraySegment<byte>(buffer, total, space), CancellationToken.None);
+                    if (result.MessageType == WebSocketMessageType.Close) return;
+                    if (result.MessageType != WebSocketMessageType.Binary) { total = 0; break; }
+                    total += result.Count;
+                } while (!result.EndOfMessage);
+
+                if (total < 3) continue;
 
                 // [nameLen][name][kind][type][payload]
                 int nameLen = buffer[0];
-                if (result.Count < 1 + nameLen + 2) continue;
+                if (total < 1 + nameLen + 2) continue;
                 var sender = Encoding.UTF8.GetString(buffer, 1, nameLen);
                 int kind = buffer[1 + nameLen];
                 int type = buffer[1 + nameLen + 1];
                 int payloadOffset = 1 + nameLen + 2;
-                int payloadLen = result.Count - payloadOffset;
+                int payloadLen = total - payloadOffset;
 
                 var streamId = StreamId(sender, kind);
 
@@ -247,11 +289,24 @@ public class VoipService : IDisposable
 
     private void OnMicData(object? sender, WaveInEventArgs e)
     {
-        if (_muted || !_running || _encoder == null) return;
+        if (!_running || _encoder == null) return;
+        // When muted we normally drop the frame, but if screen audio is being
+        // shared it must keep flowing — so substitute silence for the mic and let
+        // the loopback mix fill the frame instead.
+        bool loopbackActive;
+        lock (_loopbackLock) loopbackActive = _loopback16k != null;
+        if (_muted && !loopbackActive) return;
         try
         {
             var pcm = new short[e.BytesRecorded / 2];
-            Buffer.BlockCopy(e.Buffer, 0, pcm, 0, e.BytesRecorded);
+            if (!_muted)
+                Buffer.BlockCopy(e.Buffer, 0, pcm, 0, e.BytesRecorded);
+            // else: pcm stays zeroed (mic muted), loopback fills it below
+
+            if (loopbackActive)
+                MixLoopbackInto(pcm, pcm.Length);
+
+            UpdateSpeaking(Username, pcm, pcm.Length);
 
             var encoded = new byte[1000];
             int len = _encoder.Encode(pcm.AsSpan(), FrameSamples, encoded.AsSpan(), encoded.Length);
@@ -266,6 +321,30 @@ public class VoipService : IDisposable
         {
             AppLogger.Log("Voip.OnMicData", ex);
         }
+    }
+
+    // Compute RMS of a PCM frame and raise OnSpeakingChanged on rising/falling
+    // edges. A short hangover keeps the highlight from flickering between syllables.
+    private void UpdateSpeaking(string who, short[] pcm, int count)
+    {
+        if (count <= 0) return;
+        double sum = 0;
+        for (int i = 0; i < count; i++) sum += (double)pcm[i] * pcm[i];
+        double rms = Math.Sqrt(sum / count);
+
+        var now = DateTime.UtcNow;
+        bool changed;
+        bool isSpeaking;
+        lock (_speaking)
+        {
+            if (rms >= SpeakingRmsThreshold) _lastVoiceAt[who] = now;
+            isSpeaking = _lastVoiceAt.TryGetValue(who, out var t) &&
+                         (now - t).TotalMilliseconds < 350;
+            bool wasSpeaking = _speaking.TryGetValue(who, out var s) && s;
+            changed = isSpeaking != wasSpeaking;
+            if (changed) _speaking[who] = isSpeaking;
+        }
+        if (changed) OnSpeakingChanged?.Invoke(who, isSpeaking);
     }
 
     private void OnAudioReceived(string sender, byte[] opusData)
@@ -300,6 +379,7 @@ public class VoipService : IDisposable
             int samples = decoder.Decode(opusData.AsSpan(), pcm.AsSpan(), FrameSamples, false);
             if (samples > 0)
             {
+                UpdateSpeaking(sender, pcm, samples);
                 var bytes = new byte[samples * 2];
                 Buffer.BlockCopy(pcm, 0, bytes, 0, bytes.Length);
                 buffer.AddSamples(bytes, 0, bytes.Length);
@@ -312,6 +392,161 @@ public class VoipService : IDisposable
     }
 
     public void ToggleMute() => _muted = !_muted;
+
+    // --- Live device switching ---
+    // Settings changed mid-call: rebuild the affected NAudio/camera objects in place
+    // so the new device takes effect without ending and rejoining the call.
+
+    public void SetAudioInputDevice(int index)
+    {
+        AudioInputDeviceIndex = index;
+        if (!_running) return;
+        try
+        {
+            if (_waveIn != null)
+            {
+                _waveIn.DataAvailable -= OnMicData;
+                try { _waveIn.StopRecording(); } catch { }
+                _waveIn.Dispose();
+            }
+            _waveIn = new WaveInEvent
+            {
+                DeviceNumber = index >= 0 ? index : 0,
+                WaveFormat = new WaveFormat(SampleRate, 16, Channels),
+                BufferMilliseconds = FrameMs
+            };
+            _waveIn.DataAvailable += OnMicData;
+            _waveIn.StartRecording();
+            AppLogger.Log($"[Voip] Switched mic to device {index}");
+        }
+        catch (Exception ex) { AppLogger.Log("Voip.SetAudioInputDevice", ex); }
+    }
+
+    public void SetAudioOutputDevice(int index)
+    {
+        AudioOutputDeviceIndex = index;
+        if (!_running || _mixer == null) return;
+        try
+        {
+            try { _waveOut?.Stop(); } catch { }
+            _waveOut?.Dispose();
+            _waveOut = new WaveOutEvent
+            {
+                DeviceNumber = index >= 0 ? index : -1
+            };
+            _waveOut.Init(_mixer.ToWaveProvider16());
+            _waveOut.Play();
+            AppLogger.Log($"[Voip] Switched speaker to device {index}");
+        }
+        catch (Exception ex) { AppLogger.Log("Voip.SetAudioOutputDevice", ex); }
+    }
+
+    public void SetVideoDevice(string? name)
+    {
+        if (name == VideoDeviceName) return;
+        VideoDeviceName = name;
+        if (_videoActive)
+        {
+            StopVideo();
+            StartVideo();
+            AppLogger.Log($"[Voip] Switched camera to {name}");
+        }
+    }
+
+    // --- System audio (loopback) capture for screen share ---
+
+    // Capture the default render device via WASAPI loopback and resample it to the
+    // call's 16 kHz mono format. The samples are pulled and summed into each
+    // outgoing mic frame, so the shared system audio rides the existing Opus
+    // stream rather than spawning a second per-user stream (the receiver mixes
+    // audio per username, so two streams under one name would clash).
+    private void StartLoopbackCapture()
+    {
+        if (!CaptureScreenAudio) return;
+        try
+        {
+            lock (_loopbackLock)
+            {
+                _loopbackCapture = new WasapiLoopbackCapture();
+                var srcFmt = _loopbackCapture.WaveFormat;
+                _loopbackBuffer = new BufferedWaveProvider(srcFmt)
+                {
+                    BufferDuration = TimeSpan.FromSeconds(2),
+                    DiscardOnBufferOverflow = true,
+                    ReadFully = false
+                };
+
+                // device float -> mono -> 16 kHz. Average the two channels (0.5/0.5)
+                // so the mono mix isn't doubled in amplitude.
+                ISampleProvider src = _loopbackBuffer.ToSampleProvider();
+                if (src.WaveFormat.Channels > 1)
+                    src = new StereoToMonoSampleProvider(src) { LeftVolume = 0.5f, RightVolume = 0.5f };
+                _loopback16k = src.WaveFormat.SampleRate != SampleRate
+                    ? new WdlResamplingSampleProvider(src, SampleRate)
+                    : src;
+
+                _loopbackBytesIn = 0;
+                _loopbackCapture.DataAvailable += OnLoopbackData;
+                _loopbackCapture.StartRecording();
+            }
+            AppLogger.Log($"[Voip] Loopback capture started: {_loopbackCapture.WaveFormat}");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Log("Voip.StartLoopback", ex);
+            StopLoopbackCapture();
+        }
+    }
+
+    private void OnLoopbackData(object? sender, WaveInEventArgs e)
+    {
+        lock (_loopbackLock)
+        {
+            _loopbackBuffer?.AddSamples(e.Buffer, 0, e.BytesRecorded);
+        }
+        var total = Interlocked.Add(ref _loopbackBytesIn, e.BytesRecorded);
+        if (total - e.BytesRecorded == 0 || total % (1 << 20) < e.BytesRecorded)
+            AppLogger.Log($"[Voip] Loopback captured {total} bytes total");
+    }
+
+    private void StopLoopbackCapture()
+    {
+        lock (_loopbackLock)
+        {
+            if (_loopbackCapture != null)
+            {
+                try { _loopbackCapture.DataAvailable -= OnLoopbackData; } catch { }
+                try { _loopbackCapture.StopRecording(); } catch { }
+                try { _loopbackCapture.Dispose(); } catch { }
+                _loopbackCapture = null;
+            }
+            _loopbackBuffer = null;
+            _loopback16k = null;
+            _loopbackReadBuf = null;
+        }
+    }
+
+    // Pull up to `count` resampled loopback samples and add them into `pcm` (16-bit).
+    // Returns silently if loopback isn't running or has no buffered audio.
+    private void MixLoopbackInto(short[] pcm, int count)
+    {
+        ISampleProvider? lb;
+        lock (_loopbackLock) lb = _loopback16k;
+        if (lb == null) return;
+
+        if (_loopbackReadBuf == null || _loopbackReadBuf.Length < count)
+            _loopbackReadBuf = new float[count];
+
+        int read;
+        try { read = lb.Read(_loopbackReadBuf, 0, count); }
+        catch { return; }
+
+        for (int i = 0; i < read; i++)
+        {
+            int s = pcm[i] + (int)(_loopbackReadBuf[i] * 32767f * LoopbackGain);
+            pcm[i] = (short)Math.Clamp(s, short.MinValue, short.MaxValue);
+        }
+    }
 
     public void Stop()
     {
@@ -362,7 +597,7 @@ public class VoipService : IDisposable
         _currentVideoFps = 30;
 
         var dummyEncoder = new SIPSorceryMedia.Encoders.VpxVideoEncoder();
-        _cameraEndPoint = new SIPSorceryMedia.Windows.WindowsVideoEndPoint(dummyEncoder, null, 1280, 720, 30);
+        _cameraEndPoint = new SIPSorceryMedia.Windows.WindowsVideoEndPoint(dummyEncoder, VideoDeviceName, 1280, 720, 30);
 
         var formats = _cameraEndPoint.GetVideoSourceFormats();
         if (formats.Count > 0)
@@ -530,6 +765,7 @@ public class VoipService : IDisposable
         if (started)
         {
             _screenSharing = true;
+            StartLoopbackCapture();
             AppLogger.Log("[Voip] Screen share started");
         }
         else
@@ -545,6 +781,7 @@ public class VoipService : IDisposable
     {
         if (!_screenSharing) return;
         _screenSharing = false;
+        StopLoopbackCapture();
         try { _screenCapture?.StopCapture(); } catch { }
         try { _screenCapture?.Dispose(); } catch { }
         _screenCapture = null;
@@ -592,6 +829,9 @@ public class VoipService : IDisposable
             }
 
             var c = Interlocked.Increment(ref _screenFrameCount);
+
+            // Local preview so the sharer sees their own screen as a tile.
+            OnLocalScreenFrame?.Invoke(bgra, encWidth, encHeight);
 
             byte[]? encoded = null;
             byte type = TypeJpeg;
@@ -656,15 +896,27 @@ public class VoipService : IDisposable
         packet[0] = kind;
         packet[1] = type;
         Buffer.BlockCopy(payload, 0, packet, 2, payload.Length);
-        try { await _mediaWs.SendAsync(packet, WebSocketMessageType.Binary, true, CancellationToken.None); }
+        await _sendLock.WaitAsync();
+        try
+        {
+            if (_mediaWs?.State == WebSocketState.Open)
+                await _mediaWs.SendAsync(packet, WebSocketMessageType.Binary, true, CancellationToken.None);
+        }
         catch { }
+        finally { _sendLock.Release(); }
     }
 
     private async Task SendStreamStopped(byte kind)
     {
         if (_mediaWs?.State != WebSocketState.Open) return;
-        try { await _mediaWs.SendAsync(new byte[] { kind, TypeStopped }, WebSocketMessageType.Binary, true, CancellationToken.None); }
+        await _sendLock.WaitAsync();
+        try
+        {
+            if (_mediaWs?.State == WebSocketState.Open)
+                await _mediaWs.SendAsync(new byte[] { kind, TypeStopped }, WebSocketMessageType.Binary, true, CancellationToken.None);
+        }
         catch { }
+        finally { _sendLock.Release(); }
     }
 
     private static byte[] ScaleBgra(byte[] src, int srcW, int srcH, int dstW, int dstH)

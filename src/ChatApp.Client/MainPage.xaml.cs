@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Net.Http.Json;
 using ChatApp.Client.Services;
+using ChatApp.Shared.Models;
 using Microsoft.AspNetCore.SignalR.Client;
 
 namespace ChatApp.Client;
@@ -31,9 +32,42 @@ public partial class MainPage : ContentPage
         UserLabel.Text = _authService.Username;
         UserAvatarLabel.Text = _authService.Username?[..2].ToUpper() ?? "?";
         MessagesView.ItemsSource = _messages;
+        ShowMembersSidebar(false);
 
         MessageEntry.HandlerChanged += OnEditorHandlerChanged;
         ConnectAndLoad();
+        _ = LoadOwnAvatarAsync();
+    }
+
+    // Load the current user's avatar (data URI) into the bottom user panel.
+    private async Task LoadOwnAvatarAsync()
+    {
+        try
+        {
+            var profile = await _http.GetFromJsonAsync<Pages.ProfileVm>("/api/profile");
+            ApplyOwnAvatar(profile?.AvatarUrl);
+        }
+        catch { }
+    }
+
+    private void ApplyOwnAvatar(string? avatar)
+    {
+        if (string.IsNullOrEmpty(avatar)) return;
+        try
+        {
+            UserAvatarImage.Source = avatar.StartsWith("data:")
+                ? ImageSource.FromStream(() => new MemoryStream(DecodeDataUri(avatar)))
+                : ImageSource.FromUri(new Uri(avatar));
+            UserAvatarImage.IsVisible = true;
+            UserAvatarLabel.IsVisible = false;
+        }
+        catch { }
+    }
+
+    private static byte[] DecodeDataUri(string dataUri)
+    {
+        var comma = dataUri.IndexOf(',');
+        return comma >= 0 ? Convert.FromBase64String(dataUri[(comma + 1)..]) : Array.Empty<byte>();
     }
 
     private async void ConnectAndLoad()
@@ -43,6 +77,7 @@ public partial class MainPage : ContentPage
             await _chatService.ConnectAsync(_authService.Token!, _authService.BaseUrl + "/chat");
             SetupHubHandlers();
             await LoadServers();
+            await RefreshFriendBadgeAsync();
         }
         catch (Exception ex)
         {
@@ -52,12 +87,15 @@ public partial class MainPage : ContentPage
 
     private void SetupHubHandlers()
     {
+        _chatService.IncomingCall += offer =>
+            MainThread.BeginInvokeOnMainThread(() => ShowIncomingCall(offer));
+
         _chatService.ChannelMessageReceived += msg =>
             MainThread.BeginInvokeOnMainThread(() =>
             {
                 if (msg.ChannelId == _currentChannelId)
                 {
-                    _messages.Add(CreateVm(msg.Id, msg.Username, msg.Text, msg.CreatedAt));
+                    _messages.Add(CreateVm(msg.Id, msg.Username, msg.Text, msg.CreatedAt, replyToId: msg.ReplyToId));
                     ScrollToBottom();
 
                     if (msg.Username != _authService.Username)
@@ -89,6 +127,9 @@ public partial class MainPage : ContentPage
             {
                 if (_currentServerId.HasValue)
                     _ = LoadMembersList(_currentServerId.Value);
+                else if (_currentDmUser == null)
+                    OnDmClicked(null, EventArgs.Empty); // rebuild inline ЛС friends
+                _friendsPage?.Refresh();
             });
 
         _chatService.UserOffline += user =>
@@ -96,6 +137,9 @@ public partial class MainPage : ContentPage
             {
                 if (_currentServerId.HasValue)
                     _ = LoadMembersList(_currentServerId.Value);
+                else if (_currentDmUser == null)
+                    OnDmClicked(null, EventArgs.Empty); // rebuild inline ЛС friends
+                _friendsPage?.Refresh();
             });
 
         _chatService.UserTyping += (channelId, username) =>
@@ -103,6 +147,45 @@ public partial class MainPage : ContentPage
 
         _chatService.VoiceChannelStateChanged += (channelId, users) =>
             MainThread.BeginInvokeOnMainThread(() => UpdateVoiceChannelUsers(channelId, users));
+
+        _chatService.ChannelCreated += ch =>
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (_currentServerId == ch.ServerId)
+                    _ = SelectServer(_currentServerId.Value, ServerNameLabel.Text);
+            });
+
+        _chatService.ChannelUpdated += ch =>
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (_currentServerId == ch.ServerId)
+                    _ = SelectServer(_currentServerId.Value, ServerNameLabel.Text);
+            });
+
+        _chatService.ServerUpdated += s =>
+            MainThread.BeginInvokeOnMainThread(() => ApplyServerIcon(s.Id, s.IconUrl));
+
+        _chatService.FriendsUpdated += () =>
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _friendsPage?.Refresh();
+                _ = RefreshFriendBadgeAsync(notify: true);
+                // Refresh the inline ЛС friends list if that's the current view.
+                if (_currentServerId == null && _currentDmUser == null)
+                    OnDmClicked(null, EventArgs.Empty);
+            });
+
+        // On transparent reconnect, re-join the active voice channel so the server
+        // puts us back in the roster (it dropped us when the socket fell over).
+        _chatService.Reconnected += () =>
+            MainThread.BeginInvokeOnMainThread(async () =>
+            {
+                if (_activeCall?.VoiceChannelId is int chId)
+                {
+                    try { await _chatService.JoinVoiceChannelAsync(chId); }
+                    catch (Exception ex) { AppLogger.Log("MainPage.RejoinVoice", ex); }
+                }
+            });
     }
 
     private async Task LoadServers()
@@ -113,7 +196,7 @@ public partial class MainPage : ContentPage
             if (servers == null) return;
 
             foreach (var server in servers)
-                AddServerIcon(server.Id, server.Name);
+                AddServerIcon(server.Id, server.Name, server.IconUrl);
         }
         catch { }
     }
@@ -126,6 +209,7 @@ public partial class MainPage : ContentPage
         ServerSettingsIcon.IsVisible = true;
         ServerSettingsPanel.IsVisible = false;
         CallBtn.IsVisible = false;
+        ShowMembersSidebar(true);
         UpdateServerIndicators(serverId);
         _ = LoadMembersList(serverId);
 
@@ -161,21 +245,56 @@ public partial class MainPage : ContentPage
             foreach (var ch in voiceChannels)
                 AddChannelButton(ch);
         }
+
+        _ = UiEffects.FadeInAsync(ChannelListPanel);
     }
 
     private readonly Dictionary<int, VerticalStackLayout> _voiceChannelContainers = new();
 
+    // Members list is server-only; collapse the right sidebar in DM mode so it
+    // doesn't leave an empty rectangle.
+    private void ShowMembersSidebar(bool show)
+    {
+        MembersSidebar.IsVisible = show;
+        MembersColumn.Width = show ? new GridLength(240) : new GridLength(0);
+    }
+
+    // Left-align a sidebar button's content on Windows so rows line up evenly.
+    private static void LeftAlign(Button btn)
+    {
+#if WINDOWS
+        btn.HandlerChanged += (s, e) =>
+        {
+            if (btn.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.Button native)
+                native.HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Left;
+        };
+#endif
+    }
+
     private void AddChannelButton(ChannelVm ch)
     {
         var prefix = ch.Type == 0 ? "#  " : "🔊  ";
+        var hasIcon = !string.IsNullOrEmpty(ch.IconUrl);
         var btn = new Button
         {
-            Text = prefix + ch.Name, BackgroundColor = Colors.Transparent,
+            // When an icon image is shown, indent the text past it.
+            Text = hasIcon ? "      " + ch.Name : prefix + ch.Name,
+            BackgroundColor = Colors.Transparent,
             TextColor = Color.FromArgb("#B5BAC1"), FontSize = 14,
-            Padding = new Thickness(8, 6), HorizontalOptions = LayoutOptions.Fill, CornerRadius = 4
+            Padding = new Thickness(8, 6), HorizontalOptions = LayoutOptions.Fill,
+            CornerRadius = 4, LineBreakMode = LineBreakMode.TailTruncation
         };
+        // Left-align the label so every row starts at the same x, like Discord.
+        btn.ContentLayout = new Button.ButtonContentLayout(Button.ButtonContentLayout.ImagePosition.Left, 0);
+        LeftAlign(btn);
+        UiEffects.Hover(btn, Colors.Transparent, Color.FromArgb("#35373C"));
         var cid = ch.Id; var cname = ch.Name; var ctype = ch.Type;
-        btn.Clicked += (s, e) => _ = SelectChannel(cid, cname, ctype);
+        // Text channel: open the chat. Voice channel: join the call directly
+        // (no separate Call button needed).
+        if (ctype == 1)
+            btn.Clicked += (s, e) => _ = JoinVoiceChannel(cid, $"🔊 {cname}");
+        else
+            btn.Clicked += (s, e) => _ = SelectChannel(cid, cname, ctype);
 
         var menu = new Microsoft.Maui.Controls.MenuFlyout();
         var renameItem = new MenuFlyoutItem { Text = "Переименовать" };
@@ -188,6 +307,8 @@ public partial class MainPage : ContentPage
                 if (_currentServerId.HasValue) _ = SelectServer(_currentServerId.Value, ServerNameLabel.Text);
             }
         };
+        var iconItem = new MenuFlyoutItem { Text = "Изменить значок" };
+        iconItem.Clicked += async (s, e) => await SetChannelIcon(cid);
         var deleteItem = new MenuFlyoutItem { Text = "Удалить" };
         deleteItem.Clicked += async (s, e) =>
         {
@@ -199,10 +320,32 @@ public partial class MainPage : ContentPage
             }
         };
         menu.Add(renameItem);
+        menu.Add(iconItem);
         menu.Add(deleteItem);
         FlyoutBase.SetContextFlyout(btn, menu);
 
-        ChannelListPanel.Children.Add(btn);
+        if (hasIcon)
+        {
+            // Overlay the channel icon on the left of the button row.
+            var row = new Grid();
+            row.Children.Add(btn);
+            var icon = new Image
+            {
+                WidthRequest = 18, HeightRequest = 18, Aspect = Aspect.AspectFill,
+                Margin = new Thickness(8, 0, 0, 0),
+                HorizontalOptions = LayoutOptions.Start, VerticalOptions = LayoutOptions.Center,
+                InputTransparent = true,
+                Source = ch.IconUrl!.StartsWith("data:")
+                    ? ImageSource.FromStream(() => new MemoryStream(DecodeDataUri(ch.IconUrl!)))
+                    : ImageSource.FromUri(new Uri(ch.IconUrl!))
+            };
+            row.Children.Add(icon);
+            ChannelListPanel.Children.Add(row);
+        }
+        else
+        {
+            ChannelListPanel.Children.Add(btn);
+        }
 
         // Voice channel: add container for active users
         if (ch.Type == 1)
@@ -215,6 +358,96 @@ public partial class MainPage : ContentPage
             _voiceChannelContainers[cid] = voiceUsersPanel;
             ChannelListPanel.Children.Add(voiceUsersPanel);
             _ = LoadVoiceChannelUsers(cid);
+        }
+    }
+
+    // Pick an image, encode it as a data URI, and set it as the channel icon.
+    private async Task SetChannelIcon(int channelId)
+    {
+        try
+        {
+            var file = await Microsoft.Maui.Storage.FilePicker.Default.PickAsync(new Microsoft.Maui.Storage.PickOptions
+            {
+                PickerTitle = "Значок канала",
+                FileTypes = Microsoft.Maui.Storage.FilePickerFileType.Images
+            });
+            if (file == null) return;
+
+            await using var stream = await file.OpenReadAsync();
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            if (bytes.Length > 5 * 1024 * 1024)
+            {
+                await DisplayAlert("Ошибка", "Изображение слишком большое (макс 5 МБ)", "OK");
+                return;
+            }
+
+            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+            var mime = ext switch
+            {
+                ".png" => "image/png",
+                ".gif" => "image/gif",
+                ".webp" => "image/webp",
+                _ => "image/jpeg"
+            };
+            var dataUri = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
+
+            var resp = await _http.PostAsJsonAsync($"/api/channels/{channelId}/icon", new { DataUri = dataUri });
+            if (resp.IsSuccessStatusCode && _currentServerId.HasValue)
+                _ = SelectServer(_currentServerId.Value, ServerNameLabel.Text);
+            else if (!resp.IsSuccessStatusCode)
+                await DisplayAlert("Ошибка", "Не удалось установить значок", "OK");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert("Ошибка", "Не удалось выбрать изображение: " + ex.Message, "OK");
+        }
+    }
+
+    // Pick an image and set it as the server's own avatar (owner only).
+    private async Task SetServerIcon(int serverId)
+    {
+        try
+        {
+            var file = await Microsoft.Maui.Storage.FilePicker.Default.PickAsync(new Microsoft.Maui.Storage.PickOptions
+            {
+                PickerTitle = "Значок сервера",
+                FileTypes = Microsoft.Maui.Storage.FilePickerFileType.Images
+            });
+            if (file == null) return;
+
+            await using var stream = await file.OpenReadAsync();
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            if (bytes.Length > 5 * 1024 * 1024)
+            {
+                await DisplayAlert("Ошибка", "Изображение слишком большое (макс 5 МБ)", "OK");
+                return;
+            }
+
+            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+            var mime = ext switch
+            {
+                ".png" => "image/png",
+                ".gif" => "image/gif",
+                ".webp" => "image/webp",
+                _ => "image/jpeg"
+            };
+            var dataUri = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
+
+            var resp = await _http.PostAsJsonAsync($"/api/servers/{serverId}/icon", new { DataUri = dataUri });
+            if (resp.IsSuccessStatusCode)
+                ApplyServerIcon(serverId, dataUri);
+            else if (resp.StatusCode == System.Net.HttpStatusCode.Forbidden)
+                await DisplayAlert("Ошибка", "Только владелец сервера может изменить значок", "OK");
+            else
+                await DisplayAlert("Ошибка", "Не удалось установить значок", "OK");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert("Ошибка", "Не удалось выбрать изображение: " + ex.Message, "OK");
         }
     }
 
@@ -324,8 +557,10 @@ public partial class MainPage : ContentPage
                     nameStack.Add(new Label { Text = "👑", FontSize = 11, VerticalOptions = LayoutOptions.Center });
                 grid.Add(nameStack, 1, 0);
 
+                UiEffects.Hover(grid, Colors.Transparent, Color.FromArgb("#34363C"));
                 MembersPanel.Children.Add(grid);
             }
+            _ = UiEffects.FadeInAsync(MembersPanel);
         }
         catch { }
     }
@@ -333,6 +568,7 @@ public partial class MainPage : ContentPage
     private async Task SelectChannel(int channelId, string name, int type)
     {
         _currentDmUser = null;
+        HideCallOverlay();   // viewing a text channel: keep the call running but reveal the chat
         if (_currentChannelId.HasValue)
             await _chatService.LeaveChannelAsync(_currentChannelId.Value);
 
@@ -349,10 +585,13 @@ public partial class MainPage : ContentPage
 
         await _chatService.JoinChannelAsync(channelId);
         _messages.Clear();
+        _hasMoreHistory = true;
+        _loadingHistory = false;
 
         var msgs = await _http.GetFromJsonAsync<List<MessageVm>>($"/api/channels/{channelId}/messages");
         if (msgs != null)
         {
+            if (msgs.Count < HistoryPageSize) _hasMoreHistory = false;
             foreach (var m in msgs)
             {
                 var vm = CreateVm(m.Id, m.Username, m.Text, m.CreatedAt, m.IsEdited, m.IsPinned, m.ReplyToId);
@@ -362,6 +601,7 @@ public partial class MainPage : ContentPage
             _ = LoadAllReactionsAsync(_messages.ToList());
         }
         ScrollToBottom();
+        _ = UiEffects.FadeInAsync(MessagesView);
     }
 
     private async Task LoadAllReactionsAsync(List<ChannelMessageVm> messages)
@@ -377,8 +617,10 @@ public partial class MainPage : ContentPage
     private void OnDmClicked(object? sender, EventArgs e)
     {
         _currentServerId = null; _currentChannelId = null;
+        HideCallOverlay();
         ServerNameLabel.Text = "Личные сообщения";
         ServerSettingsIcon.IsVisible = false;
+        ShowMembersSidebar(false);
         ChannelListPanel.Children.Clear();
         MembersPanel.Children.Clear();
         ChatTitle.Text = "Выберите чат";
@@ -398,7 +640,170 @@ public partial class MainPage : ContentPage
             HorizontalOptions = LayoutOptions.Fill, CornerRadius = 4
         };
         searchBtn.Clicked += async (s, ev) => await ShowUserSearch();
+        LeftAlign(searchBtn);
+        UiEffects.Hover(searchBtn, Colors.Transparent, Color.FromArgb("#35373C"));
         ChannelListPanel.Children.Add(searchBtn);
+
+        // Friends button
+        var friendsBtn = new Button
+        {
+            Text = "👥  Друзья",
+            BackgroundColor = Colors.Transparent,
+            TextColor = Color.FromArgb("#5865F2"),
+            FontSize = 13, Padding = new Thickness(8, 6),
+            HorizontalOptions = LayoutOptions.Fill, CornerRadius = 4
+        };
+        friendsBtn.Clicked += (s, ev) => OpenFriendsPage();
+        LeftAlign(friendsBtn);
+        UiEffects.Hover(friendsBtn, Colors.Transparent, Color.FromArgb("#35373C"));
+        ChannelListPanel.Children.Add(friendsBtn);
+        _friendsButton = friendsBtn;
+        UpdateFriendsBadge();
+        _ = RefreshFriendBadgeAsync();
+        _ = LoadInlineFriends();
+    }
+
+    // Render the friends list directly in the ЛС sidebar (avatars + presence),
+    // clickable to open a DM. The "Друзья" button still opens the full manager.
+    private async Task LoadInlineFriends()
+    {
+        try
+        {
+            var data = await _http.GetFromJsonAsync<Pages.FriendsResponse>("/api/friends");
+            if (data == null || _currentServerId != null) return; // left DM view meanwhile
+
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (_currentServerId != null) return;
+
+                ChannelListPanel.Children.Add(new Label
+                {
+                    Text = $"ДРУЗЬЯ — {data.friends.Count}",
+                    FontSize = 11, FontAttributes = FontAttributes.Bold,
+                    TextColor = Color.FromArgb("#B5BAC1"),
+                    Padding = new Thickness(8, 12, 8, 4)
+                });
+
+                foreach (var f in data.friends
+                             .OrderByDescending(x => x.Online).ThenBy(x => x.Username))
+                    ChannelListPanel.Children.Add(BuildInlineFriendRow(f));
+
+                if (data.friends.Count == 0)
+                    ChannelListPanel.Children.Add(new Label
+                    {
+                        Text = "Пока нет друзей", FontSize = 12,
+                        TextColor = Color.FromArgb("#6D6F78"),
+                        Padding = new Thickness(8, 2)
+                    });
+            });
+        }
+        catch { }
+    }
+
+    private View BuildInlineFriendRow(Pages.FriendDto f)
+    {
+        var grid = new Grid
+        {
+            ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star) },
+            ColumnSpacing = 8, Padding = new Thickness(8, 4), HeightRequest = 40
+        };
+
+        var avLabel = new Label
+        {
+            Text = f.Username.Length >= 2 ? f.Username[..2].ToUpper() : f.Username.ToUpper(),
+            FontSize = 11, FontAttributes = FontAttributes.Bold, TextColor = Colors.White,
+            HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center
+        };
+        var avImage = new Image { Aspect = Aspect.AspectFill, IsVisible = false };
+        var avatar = new Frame
+        {
+            WidthRequest = 28, HeightRequest = 28, CornerRadius = 14, Padding = 0,
+            BackgroundColor = Color.FromArgb("#5865F2"), BorderColor = Colors.Transparent,
+            HasShadow = false, IsClippedToBounds = true, VerticalOptions = LayoutOptions.Center,
+            Content = new Grid { Children = { avLabel, avImage } }
+        };
+        if (!string.IsNullOrEmpty(f.AvatarUrl))
+        {
+            try
+            {
+                avImage.Source = f.AvatarUrl.StartsWith("data:")
+                    ? ImageSource.FromStream(() => new MemoryStream(DecodeDataUri(f.AvatarUrl)))
+                    : ImageSource.FromUri(new Uri(f.AvatarUrl));
+                avImage.IsVisible = true; avLabel.IsVisible = false;
+            }
+            catch { }
+        }
+        var avatarCell = new Grid { WidthRequest = 30, HeightRequest = 30, VerticalOptions = LayoutOptions.Center };
+        avatarCell.Add(avatar);
+        avatarCell.Add(new Frame
+        {
+            WidthRequest = 10, HeightRequest = 10, CornerRadius = 5, Padding = 0,
+            BackgroundColor = f.Online ? Color.FromArgb("#23A559") : Color.FromArgb("#80848E"),
+            BorderColor = Color.FromArgb("#2B2D31"), HasShadow = false,
+            HorizontalOptions = LayoutOptions.End, VerticalOptions = LayoutOptions.End
+        });
+        grid.Add(avatarCell, 0, 0);
+
+        var stack = new VerticalStackLayout { Spacing = 0, VerticalOptions = LayoutOptions.Center };
+        stack.Add(new Label
+        {
+            Text = string.IsNullOrEmpty(f.DisplayName) ? f.Username : f.DisplayName,
+            FontSize = 13, TextColor = f.Online ? Color.FromArgb("#F2F3F5") : Color.FromArgb("#80848E")
+        });
+        var status = f.Online
+            ? (!string.IsNullOrEmpty(f.Status) ? f.Status : "В сети")
+            : "Не в сети";
+        stack.Add(new Label
+        {
+            Text = status, FontSize = 10,
+            TextColor = f.Online ? Color.FromArgb("#23A559") : Color.FromArgb("#80848E"),
+            LineBreakMode = LineBreakMode.TailTruncation
+        });
+        grid.Add(stack, 1, 0);
+
+        var uname = f.Username;
+        grid.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(() => _ = StartDm(uname)) });
+        UiEffects.Hover(grid, Colors.Transparent, Color.FromArgb("#35373C"));
+        return grid;
+    }
+
+    private Pages.FriendsPage? _friendsPage;
+    private Button? _friendsButton;
+    private int _pendingFriendCount;
+
+    private async void OpenFriendsPage()
+    {
+        _friendsPage = new Pages.FriendsPage(_http)
+        {
+            OpenDm = name => MainThread.BeginInvokeOnMainThread(() => _ = StartDm(name))
+        };
+        _friendsPage.Disappearing += (s, e) => { _friendsPage = null; _ = RefreshFriendBadgeAsync(); };
+        await Navigation.PushModalAsync(_friendsPage);
+    }
+
+    // Fetch the current incoming-request count and refresh the badge; play a sound
+    // if new requests arrived since last check.
+    private async Task RefreshFriendBadgeAsync(bool notify = false)
+    {
+        try
+        {
+            var data = await _http.GetFromJsonAsync<Pages.FriendsResponse>("/api/friends");
+            int incoming = data?.incoming.Count ?? 0;
+            bool increased = incoming > _pendingFriendCount;
+            _pendingFriendCount = incoming;
+            MainThread.BeginInvokeOnMainThread(UpdateFriendsBadge);
+            if (notify && increased)
+                _ = _soundService.PlayPrivateAsync();
+        }
+        catch { }
+    }
+
+    private void UpdateFriendsBadge()
+    {
+        if (_friendsButton == null) return;
+        _friendsButton.Text = _pendingFriendCount > 0
+            ? $"👥  Друзья  🔴 {_pendingFriendCount}"
+            : "👥  Друзья";
     }
 
     private async Task ShowUserSearch()
@@ -428,7 +833,12 @@ public partial class MainPage : ContentPage
     {
         _currentServerId = null; _currentChannelId = null;
         _currentDmUser = username;
+        HideCallOverlay();
+        ShowMembersSidebar(false);
         ChatTitle.Text = $"@ {username}";
+        CallBtn.IsVisible = true;       // allow calling this friend
+        PinnedBtn.IsVisible = false;
+        SearchBtn.IsVisible = false;
         WelcomePanel.IsVisible = false;
         MessagesView.IsVisible = true;
         _messages.Clear();
@@ -444,10 +854,29 @@ public partial class MainPage : ContentPage
         };
         var u = username;
         btn.Clicked += (s, e) => _ = StartDm(u);
+        LeftAlign(btn);
+        UiEffects.Hover(btn, Color.FromArgb("#393C43"), Color.FromArgb("#41444C"));
 
         // Add only if not already in list
         var exists = ChannelListPanel.Children.OfType<Button>().Any(b => b.Text == btn.Text);
         if (!exists) ChannelListPanel.Children.Add(btn);
+
+        // Load persisted DM history.
+        _hasMoreHistory = true;
+        _loadingHistory = false;
+        try
+        {
+            var msgs = await _http.GetFromJsonAsync<List<DmHistoryVm>>(
+                $"/api/dm/{Uri.EscapeDataString(username)}");
+            if (msgs != null && _currentDmUser == username)
+            {
+                if (msgs.Count < HistoryPageSize) _hasMoreHistory = false;
+                foreach (var m in msgs)
+                    _messages.Add(CreateVm(m.Id, m.Sender, m.Text, m.CreatedAt));
+                ScrollToBottom();
+            }
+        }
+        catch { }
     }
 
     private async void OnServerBannerClicked(object? sender, EventArgs e)
@@ -466,6 +895,8 @@ public partial class MainPage : ContentPage
         {
             ("📋  Код приглашения", "invite"),
             ("➕  Создать канал", "channel"),
+            ("🖼️  Значок канала", "channelicon"),
+            ("🏠  Значок сервера", "servericon"),
             ("👥  Участники", "members"),
             ("✏️  Переименовать", "rename"),
             ("🗑️  Покинуть сервер", "leave")
@@ -489,6 +920,7 @@ public partial class MainPage : ContentPage
                 ServerSettingsPanel.IsVisible = false;
                 await HandleServerAction(act);
             };
+            UiEffects.Hover(btn, Colors.Transparent, Color.FromArgb("#2E3035"));
             ServerSettingsPanel.Children.Add(btn);
         }
         ServerSettingsPanel.IsVisible = true;
@@ -578,6 +1010,21 @@ public partial class MainPage : ContentPage
                         _ = SelectServer(_currentServerId.Value, ServerNameLabel.Text);
                     break;
 
+                case "channelicon":
+                    var chans = await _http.GetFromJsonAsync<List<ChannelVm>>($"/api/servers/{_currentServerId}/channels");
+                    if (chans == null || chans.Count == 0) { await DisplayAlert("Каналы", "Нет каналов", "OK"); return; }
+                    var chNames = chans.Select(c => (c.Type == 0 ? "# " : "🔊 ") + c.Name).ToArray();
+                    var pick = await DisplayActionSheet("Выберите канал", "Отмена", null, chNames);
+                    if (pick == null || pick == "Отмена") return;
+                    var picked = chans[Array.IndexOf(chNames, pick)];
+                    await SetChannelIcon(picked.Id);
+                    break;
+
+                case "servericon":
+                    if (_currentServerId.HasValue)
+                        await SetServerIcon(_currentServerId.Value);
+                    break;
+
                 case "members":
                     var members = await _http.GetFromJsonAsync<List<MemberVm>>($"/api/servers/{_currentServerId}/members");
                     ShowMembersPanel(members ?? new List<MemberVm>());
@@ -658,9 +1105,9 @@ public partial class MainPage : ContentPage
         }
     }
 
-    private readonly Dictionary<int, (Frame icon, BoxView indicator)> _serverIcons = new();
+    private readonly Dictionary<int, (Frame icon, BoxView indicator, Image image, Label label)> _serverIcons = new();
 
-    private void AddServerIcon(int serverId, string name)
+    private void AddServerIcon(int serverId, string name, string? iconUrl = null)
     {
         var grid = new Grid
         {
@@ -683,32 +1130,60 @@ public partial class MainPage : ContentPage
         {
             WidthRequest = 48, HeightRequest = 48, CornerRadius = 24,
             Padding = 0, HasShadow = false, BorderColor = Colors.Transparent,
-            BackgroundColor = Color.FromArgb("#36393F"),
+            BackgroundColor = Color.FromArgb("#36393F"), IsClippedToBounds = true,
             HorizontalOptions = LayoutOptions.Center
         };
-        frame.Content = new Label
+        var iconLabel = new Label
         {
             Text = name[..Math.Min(2, name.Length)].ToUpper(),
             FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = Colors.White,
             HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center
         };
+        var iconImage = new Image { Aspect = Aspect.AspectFill, IsVisible = false };
+        frame.Content = new Grid { Children = { iconLabel, iconImage } };
+
         var sid = serverId; var sname = name;
         frame.GestureRecognizers.Add(new TapGestureRecognizer
         {
-            Command = new Command(() => _ = SelectServer(sid, sname))
+            Command = new Command(async () => { await UiEffects.PressAsync(frame); _ = SelectServer(sid, sname); })
         });
         grid.Add(frame, 1, 0);
 
-        _serverIcons[serverId] = (frame, indicator);
+        _serverIcons[serverId] = (frame, indicator, iconImage, iconLabel);
 
         // Insert before the "+" button (last item)
         var idx = ServerListPanel.Children.Count - 1;
         ServerListPanel.Children.Insert(idx, grid);
+        _ = UiEffects.FadeInAsync(grid);
+
+        if (!string.IsNullOrEmpty(iconUrl))
+            ApplyServerIcon(serverId, iconUrl);
+    }
+
+    // Render a server's avatar image into its sidebar icon (or fall back to initials).
+    private void ApplyServerIcon(int serverId, string? iconUrl)
+    {
+        if (!_serverIcons.TryGetValue(serverId, out var entry)) return;
+        if (string.IsNullOrEmpty(iconUrl))
+        {
+            entry.image.IsVisible = false;
+            entry.label.IsVisible = true;
+            return;
+        }
+        try
+        {
+            entry.image.Source = iconUrl.StartsWith("data:")
+                ? ImageSource.FromStream(() => new MemoryStream(DecodeDataUri(iconUrl)))
+                : ImageSource.FromUri(new Uri(iconUrl));
+            entry.image.IsVisible = true;
+            entry.label.IsVisible = false;
+        }
+        catch { }
     }
 
     private void UpdateServerIndicators(int? activeServerId)
     {
-        foreach (var (id, (icon, indicator)) in _serverIcons)
+        foreach (var (id, (icon, indicator, _, _)) in _serverIcons)
         {
             if (id == activeServerId)
             {
@@ -739,20 +1214,155 @@ public partial class MainPage : ContentPage
         }
     }
 
-    private async void OnCallClicked(object? sender, EventArgs e)
+    private Pages.CallView? _activeCall;
+    private string? _activeCallTitle;
+
+    private void OnCallClicked(object? sender, EventArgs e)
     {
-        if (!_currentChannelId.HasValue) return;
+        if (_currentChannelId.HasValue)
+            _ = JoinVoiceChannel(_currentChannelId.Value, ChatTitle.Text);
+        else if (_currentDmUser != null)
+            StartDmCall(_currentDmUser);
+    }
 
-        await _chatService.JoinVoiceChannelAsync(_currentChannelId.Value);
+    // Join a voice channel and show the call embedded in the chat area. If a call
+    // is already running, re-clicking the same channel just restores its view,
+    // while clicking a different voice channel hangs up the old call and joins the new.
+    private async Task JoinVoiceChannel(int channelId, string title)
+    {
+        if (_activeCall != null)
+        {
+            if (_activeCall.VoiceChannelId == channelId)
+            {
+                ShowCallOverlay();   // already in this channel — just restore the view
+                return;
+            }
+            await _activeCall.HangUpAsync();   // switching channels: leave the current call first
+        }
 
-        var voip = new VoipService(_chatService, _authService.BaseUrl, _authService.Username!);
-        var title = ChatTitle.Text;
-        // calling:false -> CallPage starts media immediately (voice channels have no ringing handshake).
-        var callPage = new Pages.CallPage(_chatService, voip, _soundService, title,
-            calling: false, voiceChannelId: _currentChannelId.Value);
-        var newWindow = new Window(new NavigationPage(callPage));
-        Application.Current!.OpenWindow(newWindow);
-        AppLogger.Log("[MainPage] Voice channel joined, call window opened");
+        await _chatService.JoinVoiceChannelAsync(channelId);
+
+        var voip = new VoipService(_chatService, _authService.BaseUrl, _authService.Username!)
+        {
+            AudioInputDeviceIndex = MediaDeviceService.Shared.AudioInputDeviceIndex,
+            AudioOutputDeviceIndex = MediaDeviceService.Shared.AudioOutputDeviceIndex,
+            VideoDeviceName = MediaDeviceService.Shared.VideoDeviceName
+        };
+
+        var call = new Pages.CallView(_chatService, voip, _soundService, title,
+            calling: false, voiceChannelId: channelId);
+        call.CallEnded += () => MainThread.BeginInvokeOnMainThread(() => DetachCall(call));
+        call.PopOutRequested += () => MainThread.BeginInvokeOnMainThread(() => PopOutCall(call, title));
+
+        _activeCall = call;
+        _activeCallTitle = title;
+        CallHost.Content = call;
+        ShowCallOverlay();
+        VoiceStatusChannel.Text = title;
+        VoiceStatusBar.IsVisible = true;
+        AppLogger.Log("[MainPage] Voice channel joined, call embedded");
+    }
+
+    // Show the embedded call over the chat area.
+    private void ShowCallOverlay() => CallHost.IsVisible = true;
+
+    // Hide (minimize) the embedded call so the chat area is usable; call keeps running.
+    private void HideCallOverlay() => CallHost.IsVisible = false;
+
+    // Restore the minimized call view.
+    private void OnReturnToCallClicked(object? sender, EventArgs e)
+    {
+        if (_activeCall != null) ShowCallOverlay();
+    }
+
+    // Disconnect from the active embedded call.
+    private async void OnDisconnectCallClicked(object? sender, EventArgs e)
+    {
+        if (_activeCall != null) await _activeCall.HangUpAsync();
+    }
+
+    // Remove the embedded call from the chat area (call ended).
+    private void DetachCall(Pages.CallView call)
+    {
+        if (_activeCall != call) return;
+        _activeCall = null;
+        _activeCallTitle = null;
+        CallHost.Content = null;
+        CallHost.IsVisible = false;
+        VoiceStatusBar.IsVisible = false;
+    }
+
+    // Move the embedded call into its own window.
+    private void PopOutCall(Pages.CallView call, string title)
+    {
+        if (_activeCall != call) return;
+        _activeCall = null;
+        _activeCallTitle = null;
+        CallHost.Content = null;     // release from the embedded host before re-parenting
+        CallHost.IsVisible = false;
+        VoiceStatusBar.IsVisible = false;
+        call.MarkPoppedOut();
+        var window = new Window(new NavigationPage(new Pages.CallPage(call, title)));
+        WindowChrome.Apply(window, title);
+        Application.Current!.OpenWindow(window);
+    }
+
+    // Show an incoming 1:1 call as a modal over the main window and bring the app
+    // to the foreground so the user notices it over other windows.
+    private async void ShowIncomingCall(CallOffer offer)
+    {
+        try
+        {
+            BringAppToFront();
+            var page = new Pages.IncomingCallPage(_chatService, _soundService, offer, _authService.Username!);
+            await Navigation.PushModalAsync(page);
+        }
+        catch (Exception ex) { AppLogger.Log("MainPage.ShowIncomingCall", ex); }
+    }
+
+    // Start a 1:1 voice call with a friend from the DM view.
+    private async void StartDmCall(string target)
+    {
+        try
+        {
+            await _chatService.StartVoipCallAsync(target);
+            await _chatService.CallUserAsync(target, "voip", isVideo: false);
+
+            var voip = new VoipService(_chatService, _authService.BaseUrl, _authService.Username!)
+            {
+                AudioInputDeviceIndex = MediaDeviceService.Shared.AudioInputDeviceIndex,
+                AudioOutputDeviceIndex = MediaDeviceService.Shared.AudioOutputDeviceIndex,
+                VideoDeviceName = MediaDeviceService.Shared.VideoDeviceName
+            };
+            var callView = new Pages.CallView(_chatService, voip, _soundService, target, calling: true);
+            var window = new Window(new NavigationPage(new Pages.CallPage(callView, target)));
+            WindowChrome.Apply(window, target);
+            Application.Current!.OpenWindow(window);
+        }
+        catch (Exception ex) { AppLogger.Log("MainPage.StartDmCall", ex); }
+    }
+
+    private static void BringAppToFront()
+    {
+#if WINDOWS
+        try
+        {
+            var win = Application.Current?.Windows.FirstOrDefault();
+            if (win?.Handler?.PlatformView is Microsoft.UI.Xaml.Window w)
+            {
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(w);
+                var id = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
+                var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(id);
+                if (appWindow?.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p)
+                    p.IsAlwaysOnTop = true; // briefly force to top
+                appWindow?.Show();
+                w.Activate();
+                if (appWindow?.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p2)
+                    p2.IsAlwaysOnTop = false;
+            }
+        }
+        catch (Exception ex) { AppLogger.Log("MainPage.BringAppToFront", ex); }
+#endif
     }
 
     private void OnEditorHandlerChanged(object? sender, EventArgs e)
@@ -840,43 +1450,125 @@ public partial class MainPage : ContentPage
     {
         var text = MessageEntry.Text?.Trim();
         if (string.IsNullOrEmpty(text)) return;
-        if (_currentChannelId.HasValue)
+        try
         {
-            if (_replyToId.HasValue)
+            if (_currentChannelId.HasValue)
             {
-                await _chatService.SendChannelMessageWithReplyAsync(_currentChannelId.Value, text, _replyToId.Value);
-                _replyToId = null;
-                _replyToUsername = null;
-                ReplyBar.IsVisible = false;
+                if (_replyToId.HasValue)
+                {
+                    await _chatService.SendChannelMessageWithReplyAsync(_currentChannelId.Value, text, _replyToId.Value);
+                    _replyToId = null;
+                    _replyToUsername = null;
+                    ReplyBar.IsVisible = false;
+                }
+                else
+                    await _chatService.SendChannelMessageAsync(_currentChannelId.Value, text);
             }
-            else
-                await _chatService.SendChannelMessageAsync(_currentChannelId.Value, text);
+            else if (_currentDmUser != null)
+                await _chatService.SendDirectMessageAsync(_currentDmUser, text);
+            MessageEntry.Text = string.Empty;
         }
-        else if (_currentDmUser != null)
-            await _chatService.SendDirectMessageAsync(_currentDmUser, text);
-        MessageEntry.Text = string.Empty;
+        catch (Exception ex)
+        {
+            AppLogger.Log("MainPage.SendMessage", ex);
+            await DisplayAlert("Ошибка", "Не удалось отправить сообщение: " + ex.Message, "OK");
+        }
     }
 
     private void ScrollToBottom()
     {
-        if (_messages.Count > 0) MessagesView.ScrollTo(_messages.Count - 1);
+        if (_messages.Count == 0) return;
+        // Defer so the freshly-added item is laid out before scrolling; otherwise
+        // WinUI's CollectionView can jump to the top. Use End + no animation.
+        var target = _messages[^1];
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            try { MessagesView.ScrollTo(target, position: ScrollToPosition.End, animate: false); }
+            catch { }
+        });
+    }
+
+    // --- Scroll-up history pagination ---
+    private const int HistoryPageSize = 30;
+    private bool _hasMoreHistory = true;
+    private bool _loadingHistory;
+
+    private void OnMessagesScrolled(object? sender, ItemsViewScrolledEventArgs e)
+    {
+        // Near the top and more to load -> fetch the previous page.
+        if (e.FirstVisibleItemIndex <= 1 && _hasMoreHistory && !_loadingHistory && _messages.Count > 0)
+            _ = LoadOlderMessagesAsync();
+    }
+
+    private async Task LoadOlderMessagesAsync()
+    {
+        if (_loadingHistory || !_hasMoreHistory || _messages.Count == 0) return;
+        _loadingHistory = true;
+        try
+        {
+            var oldestId = _messages[0].Id;
+            var anchor = _messages[0];            // keep viewport stable after prepend
+            List<ChannelMessageVm> older = new();
+
+            if (_currentChannelId.HasValue)
+            {
+                var msgs = await _http.GetFromJsonAsync<List<MessageVm>>(
+                    $"/api/channels/{_currentChannelId.Value}/messages?before={oldestId}");
+                if (msgs != null)
+                {
+                    if (msgs.Count < HistoryPageSize) _hasMoreHistory = false;
+                    foreach (var m in msgs)
+                        older.Add(CreateVm(m.Id, m.Username, m.Text, m.CreatedAt, m.IsEdited, m.IsPinned, m.ReplyToId));
+                }
+            }
+            else if (_currentDmUser != null)
+            {
+                var msgs = await _http.GetFromJsonAsync<List<DmHistoryVm>>(
+                    $"/api/dm/{Uri.EscapeDataString(_currentDmUser)}?before={oldestId}");
+                if (msgs != null)
+                {
+                    if (msgs.Count < HistoryPageSize) _hasMoreHistory = false;
+                    foreach (var m in msgs)
+                        older.Add(CreateVm(m.Id, m.Sender, m.Text, m.CreatedAt));
+                }
+            }
+            else { return; }
+
+            if (older.Count == 0) { _hasMoreHistory = false; return; }
+
+            // Prepend in original order; KeepScrollOffset holds the viewport in place.
+            for (int i = older.Count - 1; i >= 0; i--)
+                _messages.Insert(0, older[i]);
+            MessagesView.ScrollTo(anchor, position: ScrollToPosition.Start, animate: false);
+        }
+        catch { }
+        finally { _loadingHistory = false; }
     }
 
     private bool _isMuted;
     private bool _isDeafened;
 
-    private void OnMuteToggleClicked(object? sender, EventArgs e)
+    private async void OnMuteToggleClicked(object? sender, EventArgs e)
     {
         _isMuted = !_isMuted;
-        MuteBtn.Text = _isMuted ? "🔇" : "🎤";
-        MuteBtn.TextColor = _isMuted ? Color.FromArgb("#ED4245") : Color.FromArgb("#B5BAC1");
+        MuteSlash.IsVisible = _isMuted;
+        MuteIcon.TextColor = _isMuted ? Color.FromArgb("#ED4245") : Color.FromArgb("#B5BAC1");
+        await Pulse(MuteBtn);
     }
 
-    private void OnDeafenToggleClicked(object? sender, EventArgs e)
+    private async void OnDeafenToggleClicked(object? sender, EventArgs e)
     {
         _isDeafened = !_isDeafened;
-        DeafenBtn.Text = _isDeafened ? "🔈" : "🎧";
-        DeafenBtn.TextColor = _isDeafened ? Color.FromArgb("#ED4245") : Color.FromArgb("#B5BAC1");
+        DeafenSlash.IsVisible = _isDeafened;
+        DeafenIcon.TextColor = _isDeafened ? Color.FromArgb("#ED4245") : Color.FromArgb("#B5BAC1");
+        await Pulse(DeafenBtn);
+    }
+
+    // Quick scale "pop" so toggles feel tactile.
+    private static async Task Pulse(VisualElement v)
+    {
+        await v.ScaleTo(0.82, 70, Easing.CubicOut);
+        await v.ScaleTo(1.0, 110, Easing.SpringOut);
     }
 
     private DateTime _lastTypingSent = DateTime.MinValue;
@@ -904,7 +1596,9 @@ public partial class MainPage : ContentPage
 
     private async void OnProfileClicked(object? sender, TappedEventArgs e)
     {
-        await Navigation.PushModalAsync(new Pages.ProfilePage(_http, _authService.Username!));
+        var page = new Pages.ProfilePage(_http, _authService.Username!);
+        page.Disappearing += (s, ev) => _ = LoadOwnAvatarAsync();
+        await Navigation.PushModalAsync(page);
     }
 
     private List<string> _serverMembers = new();
@@ -1114,33 +1808,20 @@ public partial class MainPage : ContentPage
 
     private async void OnCopyClicked(object? sender, EventArgs e)
     {
-        if (sender is MenuFlyoutItem item && item.BindingContext is ChannelMessageVm vm)
+        if (MenuVm(sender) is ChannelMessageVm vm)
             await Clipboard.SetTextAsync(vm.Text);
     }
 
     private async void OnReactClicked(object? sender, EventArgs e)
     {
-        AppLogger.Log($"[React] OnReactClicked sender={sender?.GetType().Name}");
-        if (sender is not MenuFlyoutItem item)
-        {
-            AppLogger.Log("[React] sender not MenuFlyoutItem");
-            return;
-        }
-        AppLogger.Log($"[React] BindingContext type={item.BindingContext?.GetType().Name}");
-        if (item.BindingContext is not ChannelMessageVm vm)
-        {
-            AppLogger.Log("[React] BindingContext not ChannelMessageVm");
-            return;
-        }
+        if (MenuVm(sender) is not ChannelMessageVm vm) return;
 
         var emoji = await DisplayActionSheet("Реакция", "Отмена", null, "👍", "❤", "😂", "😮", "😢", "🔥", "🎉", "👀");
         if (emoji == null || emoji == "Отмена") return;
 
         try
         {
-            AppLogger.Log($"[React] POST emoji={emoji} msgId={vm.Id}");
             var resp = await _http.PostAsJsonAsync($"/api/messages/{vm.Id}/reactions", new { Emoji = emoji });
-            AppLogger.Log($"[React] POST status={resp.StatusCode}");
             await LoadReactions(vm);
         }
         catch (Exception ex) { AppLogger.Log("React.Post", ex); }
@@ -1148,7 +1829,7 @@ public partial class MainPage : ContentPage
 
     private async void OnDeleteMessageClicked(object? sender, EventArgs e)
     {
-        if (sender is not MenuFlyoutItem item || item.BindingContext is not ChannelMessageVm vm) return;
+        if (MenuVm(sender) is not ChannelMessageVm vm) return;
         if (vm.Username != _authService.Username)
         {
             await DisplayAlert("Ошибка", "Можно удалять только свои сообщения", "OK");
@@ -1169,7 +1850,7 @@ public partial class MainPage : ContentPage
 
     private async void OnEditClicked(object? sender, EventArgs e)
     {
-        if (sender is not MenuFlyoutItem item || item.BindingContext is not ChannelMessageVm vm) return;
+        if (MenuVm(sender) is not ChannelMessageVm vm) return;
         if (vm.Username != _authService.Username)
         {
             await DisplayAlert("Ошибка", "Можно редактировать только свои сообщения", "OK");
@@ -1198,9 +1879,22 @@ public partial class MainPage : ContentPage
     private long? _replyToId;
     private string? _replyToUsername;
 
+    // Resolve the message a context-menu item or hover-toolbar button refers to.
+    // MenuFlyoutItem in WinUI needs CommandParameter="{Binding}" (BindingContext is
+    // unreliable there); a Button/VisualElement in the DataTemplate inherits the
+    // row's BindingContext, which IS reliable (see OnMessageGridDoubleTapped).
+    private static ChannelMessageVm? MenuVm(object? sender)
+    {
+        if (sender is MenuFlyoutItem item)
+            return item.CommandParameter as ChannelMessageVm ?? item.BindingContext as ChannelMessageVm;
+        if (sender is BindableObject b)
+            return b.BindingContext as ChannelMessageVm;
+        return null;
+    }
+
     private void OnReplyClicked(object? sender, EventArgs e)
     {
-        if (sender is not MenuFlyoutItem item || item.BindingContext is not ChannelMessageVm vm) return;
+        if (MenuVm(sender) is not ChannelMessageVm vm) return;
         _replyToId = vm.Id;
         _replyToUsername = vm.Username;
         ReplyLabel.Text = $"Ответ для {vm.Username}: {(vm.Text.Length > 50 ? vm.Text[..50] + "..." : vm.Text)}";
@@ -1217,7 +1911,7 @@ public partial class MainPage : ContentPage
 
     private async void OnPinClicked(object? sender, EventArgs e)
     {
-        if (sender is not MenuFlyoutItem item || item.BindingContext is not ChannelMessageVm vm) return;
+        if (MenuVm(sender) is not ChannelMessageVm vm) return;
         try
         {
             await _http.PostAsync($"/api/messages/{vm.Id}/pin", null);
@@ -1291,8 +1985,9 @@ public partial class MainPage : ContentPage
 }
 
 public record ServerVm(int Id, string Name, string? IconUrl, string InviteCode, int OwnerId);
-public record ChannelVm(int Id, string Name, int Type, int Position);
+public record ChannelVm(int Id, string Name, int Type, int Position, string? IconUrl = null);
 public record MessageVm(long Id, string Username, string Text, DateTime CreatedAt, bool IsEdited = false, bool IsPinned = false, long? ReplyToId = null);
+public record DmHistoryVm(long Id, string Sender, string Text, DateTime CreatedAt);
 public record CreateServerResult(int Id, string Name, string InviteCode);
 public record JoinServerResult(int Id, string Name);
 public record MemberVm(int Id, string Username, string Role);
@@ -1315,6 +2010,7 @@ public class ChannelMessageVm : System.ComponentModel.INotifyPropertyChanged
     public double MediaHeight { get; } = -1;
     public bool IsMention { get; set; }
     public Color BackgroundColor => IsMention ? Color.FromArgb("#3D2F2F") : Colors.Transparent;
+    public Color HoverColor => IsMention ? Color.FromArgb("#46352F") : Color.FromArgb("#2E3035");
 
     private bool _isEdited;
     public bool IsEdited

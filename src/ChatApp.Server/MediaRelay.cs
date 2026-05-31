@@ -48,7 +48,7 @@ public static class MediaRelay
         if (string.IsNullOrEmpty(username)) { return; }
         _connections[username] = ws;
         var nameBytes = Encoding.UTF8.GetBytes(username);
-        var buffer = new byte[2 * 1024 * 1024];
+        var buffer = new byte[4 * 1024 * 1024];
 
         await SendExistingKeyframes(ws, username);
 
@@ -56,19 +56,33 @@ public static class MediaRelay
         {
             while (ws.State == WebSocketState.Open)
             {
-                var result = await ws.ReceiveAsync(buffer, CancellationToken.None);
-                if (result.MessageType == WebSocketMessageType.Close) break;
-                if (result.MessageType != WebSocketMessageType.Binary) continue;
-                if (result.Count < 2) continue;
+                // A WebSocket message may arrive across several reads. Large
+                // screen-share keyframes exceed a single frame, so accumulate
+                // until EndOfMessage before forwarding — otherwise receivers get
+                // a truncated H.264 payload that never decodes.
+                int total = 0;
+                WebSocketReceiveResult result;
+                do
+                {
+                    int space = buffer.Length - total;
+                    if (space <= 0) break; // oversized; drop
+                    result = await ws.ReceiveAsync(
+                        new ArraySegment<byte>(buffer, total, space), CancellationToken.None);
+                    if (result.MessageType == WebSocketMessageType.Close) goto closed;
+                    if (result.MessageType != WebSocketMessageType.Binary) { total = 0; break; }
+                    total += result.Count;
+                } while (!result.EndOfMessage);
+
+                if (total < 2) continue;
 
                 byte kind = buffer[0];
                 byte type = buffer[1];
 
                 // Build forwarded packet: [nameLen][name][kind][type][payload]
-                var framed = new byte[1 + nameBytes.Length + result.Count];
+                var framed = new byte[1 + nameBytes.Length + total];
                 framed[0] = (byte)nameBytes.Length;
                 Buffer.BlockCopy(nameBytes, 0, framed, 1, nameBytes.Length);
-                Buffer.BlockCopy(buffer, 0, framed, 1 + nameBytes.Length, result.Count);
+                Buffer.BlockCopy(buffer, 0, framed, 1 + nameBytes.Length, total);
 
                 var keyframeKey = $"{username}:{kind}";
                 if (type == 0)
@@ -78,6 +92,7 @@ public static class MediaRelay
 
                 await ForwardToRoom(username, framed);
             }
+            closed: ;
         }
         catch { }
         finally

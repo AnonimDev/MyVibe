@@ -14,6 +14,7 @@ public class AppDbContext : DbContext
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<DirectMessage> DirectMessages => Set<DirectMessage>();
     public DbSet<MessageReaction> Reactions => Set<MessageReaction>();
+    public DbSet<Friendship> Friendships => Set<Friendship>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -52,6 +53,11 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<MessageReaction>(e =>
         {
             e.HasIndex(r => new { r.MessageId, r.UserId, r.Emoji }).IsUnique();
+        });
+
+        modelBuilder.Entity<Friendship>(e =>
+        {
+            e.HasIndex(f => new { f.RequesterId, f.AddresseeId }).IsUnique();
         });
     }
 }
